@@ -1,0 +1,107 @@
+{
+  "_설명": "방재시설 종류 설정. 코드를 고치지 않고 여기서 종류·입력칸을 추가/수정한다. code는 CSV의 TYPE 열(영문), name은 TYPE_KR 열과 파일명에 쓰인다. fields의 type: number | text | select. format은 규격 문자열 틀이며 {key} 자리에 입력값이 들어간다.",
+  "conditions": ["양호", "보통", "불량"],
+  "problems": ["토사퇴적", "파손", "협착·막힘", "쓰레기", "세굴", "기타"],
+  "areas": ["사업지구 내", "주변지구"],
+  "laws": [
+    "도로법(배수로 및 길도랑)",
+    "하수도법(하수관로)",
+    "소하천정비법",
+    "하천법",
+    "자연재해대책법(우수유출저감시설)",
+    "사방사업법",
+    "농어촌정비법",
+    "하천법 또는 하수도법",
+    "기타"
+  ],
+  "types": [
+    {
+      "code": "CB", "name": "우수집수정", "law": "도로법(배수로 및 길도랑)",
+      "fields": [
+        { "key": "w", "label": "가로(m)", "type": "number" },
+        { "key": "h", "label": "세로(m)", "type": "number" },
+        { "key": "cover", "label": "덮개 형식", "type": "select", "options": ["그레이팅", "콘크리트 덮개", "개방", "기타"] }
+      ],
+      "format": "{w}×{h}m, {cover}"
+    },
+    {
+      "code": "MH", "name": "우수맨홀", "law": "하수도법(하수관로)",
+      "fields": [ { "key": "d", "label": "뚜껑 지름(m)", "type": "number" } ],
+      "format": "D{d}m"
+    },
+    {
+      "code": "SP", "name": "우수관로", "law": "하수도법(하수관로)",
+      "fields": [ { "key": "d", "label": "관경(mm)", "type": "number" } ],
+      "materials": ["흄관", "PE관", "PVC관", "주름관", "기타"],
+      "format": "D{d}mm"
+    },
+    {
+      "code": "UF", "name": "U형플륨관", "law": "도로법(배수로 및 길도랑)",
+      "fields": [
+        { "key": "w", "label": "폭(m)", "type": "number" },
+        { "key": "h", "label": "높이(m)", "type": "number" }
+      ],
+      "format": "B{w}×H{h}m"
+    },
+    {
+      "code": "LG", "name": "L형측구", "law": "도로법(배수로 및 길도랑)",
+      "fields": [ { "key": "w", "label": "폭(m)", "type": "number" } ],
+      "format": "B{w}m"
+    },
+    {
+      "code": "OC", "name": "개거(배수로)", "law": "도로법(배수로 및 길도랑)",
+      "fields": [
+        { "key": "w", "label": "폭(m)", "type": "number" },
+        { "key": "h", "label": "높이(m)", "type": "number" }
+      ],
+      "materials": ["콘크리트", "석축", "토사", "돌붙임", "기타"],
+      "format": "B{w}×H{h}m"
+    },
+    {
+      "code": "SR", "name": "소하천·세천", "law": "소하천정비법",
+      "fields": [
+        { "key": "w", "label": "하폭(m)", "type": "number" },
+        { "key": "bank", "label": "호안형식", "type": "select", "options": ["석축", "콘크리트", "돌망태", "자연호안", "기타"] }
+      ],
+      "format": "B={w}m, {bank}"
+    },
+    {
+      "code": "RP", "name": "저류지", "law": "자연재해대책법(우수유출저감시설)",
+      "fields": [
+        { "key": "area", "label": "면적(㎡)", "type": "number" },
+        { "key": "memo", "label": "메모", "type": "text" }
+      ],
+      "format": "A={area}㎡ {memo}"
+    },
+    {
+      "code": "ED", "name": "사방댐", "law": "사방사업법",
+      "fields": [
+        { "key": "h", "label": "높이(m)", "type": "number" },
+        { "key": "l", "label": "길이(m)", "type": "number" }
+      ],
+      "format": "H={h}m, L={l}m"
+    },
+    {
+      "code": "RW", "name": "옹벽·석축", "law": "기타",
+      "fields": [
+        { "key": "h", "label": "높이(m)", "type": "number" },
+        { "key": "l", "label": "길이(m)", "type": "number" },
+        { "key": "form", "label": "형식", "type": "select", "options": ["콘크리트옹벽", "보강토옹벽", "석축", "블록식", "기타"] }
+      ],
+      "format": "H={h}m, L={l}m, {form}"
+    },
+    {
+      "code": "PS", "name": "배수문·배수펌프장", "law": "하천법 또는 하수도법",
+      "fields": [ { "key": "memo", "label": "메모", "type": "text" } ],
+      "format": "{memo}"
+    },
+    {
+      "code": "ETC", "name": "기타", "law": "기타",
+      "fields": [
+        { "key": "title", "label": "시설명", "type": "text" },
+        { "key": "memo", "label": "규격(자유입력)", "type": "text" }
+      ],
+      "format": "{memo}"
+    }
+  ]
+}

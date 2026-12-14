@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#14284a">
+  <title>현장조사</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="lib/leaflet/leaflet.css">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <!-- 화면 본문: 주소의 #/... 에 따라 app.js가 그려 넣는다 -->
+  <main id="view"></main>
+
+  <!-- 카메라 화면 (전체 화면 덮개) -->
+  <section id="camera" class="camera hidden" aria-label="카메라">
+    <video id="camVideo" playsinline muted autoplay></video>
+    <div class="cam-flash" id="camFlash"></div>
+    <div class="cam-top">
+      <div class="cam-heading"><span id="camDeg">---</span><small id="camDir"></small></div>
+      <div class="cam-info" id="camInfo">나침반 확인 중…</div>
+      <button class="cam-help" id="camHelp" type="button">8자 보정</button>
+    </div>
+    <div class="cam-cross"></div>
+    <div class="cam-bottom">
+      <button class="cam-done" id="camDone" type="button">완료</button>
+      <button class="cam-shutter" id="camShutter" type="button" aria-label="촬영"></button>
+      <div class="cam-last"><img id="camLast" alt=""><span id="camCount"></span></div>
+    </div>
+    <div class="cam-label" id="camLabel"></div>
+  </section>
+
+  <!-- 알림(토스트)과 대화상자 -->
+  <div id="toast" class="toast hidden"></div>
+  <div id="modal" class="modal hidden"><div class="modal-box" id="modalBox"></div></div>
+
+  <!-- 기본 카메라앱/갤러리용 숨은 파일 입력 -->
+  <input type="file" id="fileCapture" accept="image/*" capture="environment" hidden>
+  <input type="file" id="fileGallery" accept="image/*" hidden>
+
+  <!-- 라이브러리 (로컬 파일, 서비스워커가 오프라인용으로 캐시) -->
+  <script src="lib/leaflet/leaflet.js"></script>
+  <script src="lib/proj4.js"></script>
+  <script src="lib/jszip.min.js"></script>
+  <script src="lib/xlsx.full.min.js"></script>
+  <!-- 앱 코드 -->
+  <script src="js/db.js"></script>
+  <script src="js/geo.js"></script>
+  <script src="js/compass.js"></script>
+  <script src="js/camera.js"></script>
+  <script src="js/model.js"></script>
+  <script src="js/export.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
