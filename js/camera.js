@@ -97,24 +97,35 @@ async function exifOrientation(blob) {
   return 1;
 }
 
+/* 사진 크기 설정 (긴 변 픽셀 수, 0 = 원본 그대로)
+ *  보고서 사진대지는 한 쪽에 3장이라 긴 변 1920px이면 충분하다(장당 약 0.5~1MB).
+ *  원본(1200만 화소)은 장당 약 5MB라 ZIP이 커지고 카톡 전송이 느려진다. */
+function photoMaxSide() { return Number(localStorage.getItem('fs.photoMax') ?? 1920); }
+const PHOTO_QUALITY = 0.85;   // JPEG 화질 (0~1)
+
 /* 사진을 '실제 픽셀이 똑바로 선' JPEG로 만든다.
  *  - EXIF 회전 태그에만 의존하면 한글(HWP) 등 일부 프로그램에서 사진이 눕는다.
  *  - rot(시계방향)만큼 추가로 돌린다(가로 촬영 보정).
- *  돌릴 필요가 없으면 원본 그대로(재압축 없음) 돌려준다. */
-async function normalizePhoto(blob, rot = 0) {
+ *  - max(긴 변 px)보다 크면 줄인다. 0이면 줄이지 않는다.
+ *  돌리거나 줄일 필요가 없으면 원본 그대로(재압축 없음) 돌려준다. */
+async function normalizePhoto(blob, rot = 0, max = photoMaxSide()) {
   const ori = await exifOrientation(blob);
-  if (ori === 1 && !rot) return blob;
   const bmp = await createImageBitmap(blob);           // 크롬은 EXIF 회전을 적용해서 읽는다
+  const long = Math.max(bmp.width, bmp.height);
+  const s = (max && long > max * 1.02) ? max / long : 1;
+  if (ori === 1 && !rot && s === 1) { bmp.close && bmp.close(); return blob; }
+  const w = Math.round(bmp.width * s), h = Math.round(bmp.height * s);
   const swap = rot % 180 !== 0;
   const c = document.createElement('canvas');
-  c.width = swap ? bmp.height : bmp.width;
-  c.height = swap ? bmp.width : bmp.height;
+  c.width = swap ? h : w;
+  c.height = swap ? w : h;
   const g = c.getContext('2d');
+  g.imageSmoothingQuality = 'high';
   g.translate(c.width / 2, c.height / 2);
   g.rotate(rot * Math.PI / 180);
-  g.drawImage(bmp, -bmp.width / 2, -bmp.height / 2);
+  g.drawImage(bmp, -w / 2, -h / 2, w, h);
   bmp.close && bmp.close();
-  return canvasToBlob(c, 0.92);
+  return canvasToBlob(c, PHOTO_QUALITY);
 }
 
 // 썸네일(긴 변 max px)

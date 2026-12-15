@@ -743,6 +743,12 @@ async function renderSettings(pid) {
       <input type="number" id="decl" step="0.1" value="${project.declination ?? 0}">
 
       <h3 style="margin-top:22px">이 휴대폰 설정</h3>
+      <label class="f">사진 크기</label>
+      <div class="seg" id="pmax">
+        ${[[1600, '보고서용 1600px'], [1920, '보고서용 1920px'], [0, '원본(고화질)']].map(([v, t]) =>
+          `<button type="button" data-v="${v}" class="${photoMaxSide() === v ? 'on' : ''}">${t}</button>`).join('')}
+      </div>
+      <p class="muted">보고서 사진대지(한 쪽 3장)에는 1920px이면 충분합니다. 장당 약 0.5~1MB, 원본은 약 5MB.</p>
       <label class="f">앱 카메라 촬영 방식</label>
       <div class="seg" id="cam">
         <button type="button" data-v="hi" class="${camMode === 'hi' ? 'on' : ''}">원본 해상도</button>
@@ -763,6 +769,10 @@ async function renderSettings(pid) {
   });
   ['name', 'date', 'surveyor', 'epsg', 'decl'].forEach(id => { $('#' + id).addEventListener('input', saveP); $('#' + id).addEventListener('change', saveP); });
   $('#vkey').addEventListener('input', e => Settings.set('vworldKey', e.target.value.trim()));
+  view.querySelectorAll('#pmax button').forEach(b => b.onclick = () => {
+    view.querySelectorAll('#pmax button').forEach(x => x.classList.remove('on')); b.classList.add('on');
+    Settings.set('photoMax', Number(b.dataset.v));
+  });
   view.querySelectorAll('#cam button').forEach(b => b.onclick = () => {
     view.querySelectorAll('#cam button').forEach(x => x.classList.remove('on')); b.classList.add('on');
     Settings.set('camMode', b.dataset.v);
@@ -806,7 +816,10 @@ async function renderExport(pid) {
       <div id="progress" class="muted"></div>
       <div id="done" class="stack hidden">
         <button class="btn orange block" id="bSave">💾 파일로 저장 (다운로드 폴더)</button>
-        <button class="btn block" id="bShare">공유 (카톡·메일·드라이브)</button>
+        <div class="card"><b>카톡으로 PC에 보내기</b>
+          <div class="muted">크롬은 ZIP 파일을 다른 앱으로 바로 공유하지 못합니다(크롬의 보안 제한). 저장한 뒤 아래처럼 보내세요.<br>
+          ① 카카오톡 → 나와의 채팅 → ＋ → 파일 → 다운로드 폴더의 ZIP 선택<br>
+          ② 또는 '내 파일' 앱 → 다운로드 → ZIP 길게 누르기 → 공유 → 카카오톡</div></div>
       </div>
       <p class="muted">조사 도중에도 수시로 만들어 두면 중간 백업이 됩니다. (ZIP 안의 백업_원본.json으로 2단계부터 다시 불러오기 가능)</p>
     </div>`;
@@ -847,7 +860,9 @@ async function renderExport(pid) {
     const btn = $('#bMake'); btn.disabled = true; $('#done').classList.add('hidden');
     try {
       result = await Exporter.build(pid, opts, msg => { const el = $('#progress'); if (el) el.textContent = msg; });
-      $('#progress').textContent = `완료: ${result.name} (${(result.blob.size / 1024 / 1024).toFixed(1)}MB)`;
+      const mb = result.blob.size / 1024 / 1024;
+      $('#progress').textContent = `완료: ${result.name} (${mb.toFixed(1)}MB)` +
+        (mb > 300 ? ' — 카톡 파일 한도(300MB)를 넘습니다. "전체 사진 포함"을 끄거나 드라이브로 보내세요.' : '');
       $('#done').classList.remove('hidden');
     } catch (e) {
       console.error(e); $('#progress').textContent = '실패: ' + (e.message || e);
@@ -859,13 +874,6 @@ async function renderExport(pid) {
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
     toast('다운로드 폴더에 저장합니다');
-  };
-  $('#bShare').onclick = async () => {
-    const file = new File([result.blob], result.name, { type: 'application/zip' });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      try { await navigator.share({ files: [file], title: result.name }); }
-      catch (e) { if (e.name !== 'AbortError') toast('공유 실패: ' + e.message); }
-    } else toast('이 기기에서는 파일 공유가 안 됩니다. "파일로 저장"을 쓰세요.');
   };
 }
 
@@ -958,7 +966,7 @@ const Cam = (() => {
 /* =========================================================
  * 시작
  * ========================================================= */
-const APP_VERSION = 'v2';
+const APP_VERSION = 'v3';
 
 (async function init() {
   await DB.open();

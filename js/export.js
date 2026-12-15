@@ -9,6 +9,7 @@
  *   ├─ GIS/지점.csv, 사진방향.csv, 방재시설.csv  (UTF-8, BOM 포함)
  *   └─ 백업_원본.json                  (앱으로 다시 불러오기용, 2단계에서 불러오기 구현)
  *
+ *  사진은 설정의 '사진 크기'(기본 긴 변 1920px)보다 크면 줄여서 넣는다.
  *  ※ 1단계 범위: CSV는 UTF-8. CP949(ArcMap 10.1용)·GeoJSON·사용법 파일은 3단계.
  * ========================================================= */
 const Exporter = (() => {
@@ -75,12 +76,18 @@ const Exporter = (() => {
     const xy = (lat, lng) => (lat == null ? { x: null, y: null } : Geo.toXY(lat, lng, epsg));
 
     // ---- 사진 파일 (JPEG는 이미 압축돼 있으므로 STORE로 빠르게) ----
+    // 설정한 사진 크기보다 큰 사진(예전에 원본으로 찍은 것)은 줄여서 넣는다. 같은 사진은 한 번만 줄인다.
     const all = [...files.rep, ...files.all, ...files.fac];
-    all.forEach((f, i) => {
-      const blob = f.photo ? f.photo.blob : f.fac.photo;
-      zip.file(f.path, blob, { compression: 'STORE' });
-    });
-    onProgress('사진 ' + all.length + '장 담는 중');
+    const shrunk = new Map();
+    for (let i = 0; i < all.length; i++) {
+      const f = all[i];
+      const src = f.photo ? f.photo.blob : f.fac.photo;
+      if (!shrunk.has(src)) {
+        onProgress(`사진 ${i + 1}/${all.length} 준비 중`);
+        shrunk.set(src, await normalizePhoto(src, 0));
+      }
+      zip.file(f.path, shrunk.get(src), { compression: 'STORE' });
+    }
 
     // ---- 사진별 파일명 찾기용 ----
     const allPathOf = new Map(files.all.map(f => [f.photo.id, f.path]));
