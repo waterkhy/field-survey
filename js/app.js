@@ -442,6 +442,7 @@ async function setRep(p, photoId) {
 
 // 사진 저장 (원본 Blob + 썸네일 + 방위각)
 async function addPhoto(point, blob, azi, src, extra = {}) {
+  if (src !== 'auto') blob = await normalizePhoto(blob);   // 기본 카메라앱·갤러리 사진: EXIF 회전을 픽셀에 반영
   const { thumb, w, h } = await makeThumb(blob);
   const existing = await DB.by('photos', 'pointId', point.id);
   const order = existing.reduce((m, x) => Math.max(m, x.order), 0) + 1;
@@ -703,6 +704,7 @@ async function renderFacility(fid) {
   $('#note').addEventListener('input', debounce(e => save({ note: e.target.value })));
 
   const setPhoto = async blob => {
+    blob = await normalizePhoto(blob);
     const { thumb } = await makeThumb(blob);
     await save({ photo: blob, thumb });
     route();
@@ -924,14 +926,16 @@ const Cam = (() => {
     busy = true; el('camShutter').disabled = true;
     // ★ 셔터를 누른 "그 순간"의 방위각을 먼저 잡아 둔다 (촬영 처리 지연과 무관)
     const azi = Compass.live ? Compass.trueHeading(ctx.project.declination) : null;
-    const extra = { tilt: Compass.tilt != null ? Math.round(Compass.tilt) : null, aziMode: Compass.mode };
+    const rot = Compass.photoRotation();          // 가로로 들고 찍었으면 사진을 돌릴 각도
+    const extra = { tilt: Compass.tilt != null ? Math.round(Compass.tilt) : null, aziMode: Compass.mode,
+      roll: Compass.roll != null ? Math.round(Compass.roll) : null };
     const flash = el('camFlash'); flash.classList.add('on'); setTimeout(() => flash.classList.remove('on'), 60);
     try {
-      const { blob, method } = await Camera.shoot(Settings.get('camMode', 'hi'));
+      const { blob, method } = await Camera.shoot(Settings.get('camMode', 'hi'), rot);
       if (ctx.mode === 'facility') {
         const cb = ctx.onShot; close(true); await cb(blob); return;
       }
-      const { ph, index } = await addPhoto(ctx.point, blob, azi, azi == null ? 'none' : 'auto', { ...extra, method });
+      const { ph, index } = await addPhoto(ctx.point, blob, azi, azi == null ? 'none' : 'auto', { ...extra, method, rot });
       count++;
       el('camLast').src = urlOf(ph.thumb);
       el('camCount').textContent = count;
@@ -954,7 +958,7 @@ const Cam = (() => {
 /* =========================================================
  * 시작
  * ========================================================= */
-const APP_VERSION = 'v1';
+const APP_VERSION = 'v2';
 
 (async function init() {
   await DB.open();

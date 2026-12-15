@@ -26,6 +26,7 @@ const Compass = (() => {
     mag: null,         // 자북 기준 방위각(평활화)
     mode: null,        // 'camera'(세워 듦) | 'flat'(눕힘)
     tilt: null,        // 카메라가 수평에서 위(+)/아래(-)로 기운 각도
+    roll: null,        // 휴대폰을 옆으로 돌린 각도 (0 세로, ±90 가로)
     lastAt: 0,
     sx: 0, sy: 0,      // 평활화용 단위벡터 누적
     recent: [],        // 흔들림(보정 필요) 판정용 최근값
@@ -49,21 +50,26 @@ const Compass = (() => {
     const up    = -cB * cG;
     const horiz = Math.hypot(east, north);
     const tilt = Math.atan2(up, horiz) / D;
+    // 하늘(위쪽)이 기기 화면의 어느 쪽인가 → 실제로 휴대폰을 세로/가로 중 어떻게 들었는지
+    //   기기좌표의 위쪽 벡터 = R의 셋째 행 = (-cosβ·sinγ, sinβ, cosβ·cosγ)
+    //   roll 0 = 세로(위가 위), +90 = 반시계로 눕힌 가로(오른쪽 옆면이 위), -90 = 시계방향 가로, 180 = 거꾸로
+    const ux = -cB * sG, uy = sB;
+    const roll = Math.hypot(ux, uy) > 0.5 ? Math.atan2(ux, uy) / D : null;   // 거의 눕히면 판단 안 함
     if (horiz < 0.35) {
       // 휴대폰을 거의 눕혔음 → 기획서 공식: 화면 위쪽 방향 (화면 회전 반영)
-      return { heading: (360 - alpha + screenAngle() + 360) % 360, mode: 'flat', tilt };
+      return { heading: (360 - alpha + screenAngle() + 360) % 360, mode: 'flat', tilt, roll };
     }
-    return { heading: (Math.atan2(east, north) / D + 360) % 360, mode: 'camera', tilt };
+    return { heading: (Math.atan2(east, north) / D + 360) % 360, mode: 'camera', tilt, roll };
   }
 
-  function update(heading, mode, tilt) {
+  function update(heading, mode, tilt, roll) {
     // 0°/360° 경계에서 튀지 않도록 단위벡터로 평활화
     const k = 0.25;
     const x = Math.sin(heading * D), y = Math.cos(heading * D);
     if (state.mag == null) { state.sx = x; state.sy = y; }
     else { state.sx += (x - state.sx) * k; state.sy += (y - state.sy) * k; }
     state.mag = (Math.atan2(state.sx, state.sy) / D + 360) % 360;
-    state.mode = mode; state.tilt = tilt;
+    state.mode = mode; state.tilt = tilt; state.roll = roll;
     state.lastAt = Date.now();
     state.supported = true;
     state.recent.push(heading); if (state.recent.length > 30) state.recent.shift();
@@ -73,13 +79,13 @@ const Compass = (() => {
   function onAbsolute(e) {
     if (e.alpha == null) return;
     const r = compute(e.alpha, e.beta || 0, e.gamma || 0);
-    update(r.heading, r.mode, r.tilt);
+    update(r.heading, r.mode, r.tilt, r.roll);
   }
   // 아이폰(사파리) 대비용: webkitCompassHeading 이 있으면 사용
   function onRelative(e) {
     if (typeof e.webkitCompassHeading === 'number') {
       const r = compute(360 - e.webkitCompassHeading, e.beta || 0, e.gamma || 0);
-      update(r.heading, r.mode, r.tilt);
+      update(r.heading, r.mode, r.tilt, r.roll);
     }
   }
 
@@ -104,12 +110,23 @@ const Compass = (() => {
     get supported() { return state.supported; },
     get mode() { return state.mode; },
     get tilt() { return state.tilt; },
+    get roll() { return state.roll; },
+    /* 사진을 몇 도(시계방향) 돌려야 하늘이 위로 오는가 (0/90/180/270, 모르면 0)
+     * 화면 자동회전이 꺼져 있으면 가로로 들고 찍어도 사진이 세로로 저장되므로
+     * 실제 휴대폰 자세(roll)와 화면 회전각의 차이만큼 돌려 준다. */
+    photoRotation() {
+      if (state.roll == null || !this.live) return 0;
+      const q = (Math.round(state.roll / 90) * 90 + 360) % 360;     // 실제 자세(반시계 기준)
+      const rel = (q - screenAngle() + 360) % 360;                   // 화면이 이미 반영한 만큼 빼기
+      return (360 - rel) % 360;                                      // 반시계 rel° → 시계방향 각도로
+    },
     // 최근 1.5초 안에 값이 있는가
     get live() { return Date.now() - state.lastAt < 1500; },
     // 진북 기준 방위각 (decl: 자편각, 서편이면 음수)
     trueHeading(decl = 0) {
       if (state.mag == null) return null;
-      return ((state.mag + Number(decl || 0)) % 360 + 360) % 360;
+      const v = ((state.mag + Number(decl || 0)) % 360 + 360) % 360;
+      return (Math.round(v * 10) / 10) % 360;      // 359.96° → 0° (화면에 360°로 보이지 않게)
     },
     // 최근 값이 많이 흔들리면 true → "8자 보정" 안내
     get unstable() {
