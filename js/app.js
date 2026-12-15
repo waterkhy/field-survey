@@ -11,6 +11,8 @@
  *    #/pt/{지점}        지점 상세 (탭: 현장사진 / 방재시설)
  *    #/ph/{사진}        사진 상세 (방위각 수정, ★, 회전, 삭제)
  *    #/fac/{시설}       방재시설 입력
+ *    #/p/{과업}/iv      탐문 목록  (interview.js)
+ *    #/iv/{탐문}        탐문 입력  (interview.js)
  *  카메라는 화면 위에 덮이는 별도 덮개(#camera)로 띄운다.
  * ========================================================= */
 
@@ -78,6 +80,8 @@ async function route() {
     if (parts[0] === 'p' && parts[2] === 'list') return await renderList(parts[1]);
     if (parts[0] === 'p' && parts[2] === 'set') return await renderSettings(parts[1]);
     if (parts[0] === 'p' && parts[2] === 'export') return await renderExport(parts[1]);
+    if (parts[0] === 'p' && parts[2] === 'iv') return await renderInterviews(parts[1]);
+    if (parts[0] === 'iv') return await renderInterview(parts[1]);
     if (parts[0] === 'pt') return await renderPoint(parts[1], parts[2] || 'photo');
     if (parts[0] === 'ph') return await renderPhoto(parts[1]);
     if (parts[0] === 'fac') return await renderFacility(parts[1]);
@@ -109,9 +113,28 @@ async function renderProjects() {
         <div><b>저장공간</b> <span id="storage" class="muted">확인 중…</span></div>
         <div class="muted" id="persist"></div>
       </div>
-      <p class="muted">백업 불러오기는 2단계에서 추가됩니다. 앱 버전 1단계(${APP_VERSION})</p>
-    </div>`;
+      <button class="btn block" id="bImport">📂 백업 불러오기 (ZIP / JSON)</button>
+      <p class="muted">다른 휴대폰에서 내보낸 ZIP을 불러와 이어서 작업할 수 있습니다. 앱 버전 ${APP_VERSION}</p>
+    </div>
+    <input type="file" id="importFile" accept=".zip,.json,application/zip,application/json" hidden>`;
   showStorage();
+  $('#bImport').onclick = () => {
+    const inp = $('#importFile'); inp.value = '';
+    inp.onchange = async () => {
+      const file = inp.files && inp.files[0]; if (!file) return;
+      const box = modal('<h2>불러오는 중…</h2><p class="muted" id="impMsg"></p>');
+      try {
+        const r = await Importer.importFile(file, msg => { const el = box.querySelector('#impMsg'); if (el) el.textContent = msg; });
+        closeModal();
+        alert(`불러오기 완료: ${r.name}\n지점 ${r.points}개, 사진 ${r.photos}장, 시설 ${r.facs}개, 탐문 ${r.interviews}건` +
+          (r.missing ? `\n\nZIP에 없는 사진 ${r.missing}장은 빠졌습니다 (내보낼 때 "전체 사진 포함"을 켜야 모두 들어갑니다).` : ''));
+        location.hash = '#/p/' + r.id;
+      } catch (e) {
+        console.error(e); closeModal(); alert('불러오기 실패: ' + (e.message || e));
+      }
+    };
+    inp.click();
+  };
 }
 
 async function showStorage() {
@@ -161,7 +184,7 @@ async function renderNewProject() {
  * ========================================================= */
 async function renderMap(pid) {
   const bundle = await loadBundle(pid);
-  const { project, points } = bundle;
+  const { project, points, interviews } = bundle;
   if (!project) { location.hash = '#/'; return; }
   Geo.start(); Compass.start();
 
@@ -177,7 +200,7 @@ async function renderMap(pid) {
       <button class="mapfab" id="btnMe" style="bottom:100px" title="내 위치">◎</button>
       <nav class="bottombar">
         <button class="btn add" id="btnAdd">＋지점</button>
-        <button class="btn" disabled title="2단계에서 추가">탐문</button>
+        <a class="btn" href="#/p/${pid}/iv">탐문</a>
         <a class="btn" href="#/p/${pid}/list">목록</a>
         <a class="btn" href="#/p/${pid}/export">내보내기</a>
       </nav>
@@ -201,15 +224,23 @@ async function renderMap(pid) {
     }).on('click', () => { location.hash = '#/pt/' + p.id; }).addTo(group);
   }
 
+  // 탐문 위치 (파란 네모 '탐1')
+  for (const iv of interviews) {
+    if (iv.lat == null) continue;
+    L.marker([iv.lat, iv.lng], {
+      icon: L.divIcon({ className: '', html: `<div class="iv-marker">탐${iv.no}</div>`, iconSize: [44, 28], iconAnchor: [22, 14] }),
+    }).on('click', () => { location.hash = '#/iv/' + iv.id; }).addTo(group);
+  }
+
   // 내 위치와 바라보는 방향
   const me = L.marker([0, 0], { icon: meIcon(null), interactive: false, zIndexOffset: 1000 });
   const meCircle = L.circle([0, 0], { radius: 1, color: '#1565c0', weight: 1, fillOpacity: .1, interactive: false });
   let centered = false;
   const view0 = Settings.get('mapView', null);
-  if (points.some(p => p.lat != null)) map.fitBounds(group.getBounds().pad(0.3), { maxZoom: 18 });
+  if (group.getLayers().length) map.fitBounds(group.getBounds().pad(0.3), { maxZoom: 18 });
   else if (view0) map.setView(view0.c, view0.z);
   else map.setView([36.0, 128.6], 9);   // 경북 일대
-  if (points.length || view0) centered = true;
+  if (group.getLayers().length || view0) centered = true;
 
   function updateGps() {
     const f = Geo.fix, chip = $('#gpsChip');
@@ -333,24 +364,87 @@ function touchProject(pid) { return DB.update('projects', pid, () => {}); }
 /* =========================================================
  * 4. 지점 목록
  * ========================================================= */
-async function renderList(pid) {
-  const { project, points } = await loadBundle(pid);
+async function renderList(pid, reorder = false) {
+  const { points } = await loadBundle(pid);
   view.innerHTML = `
-    <header class="topbar"><button onclick="location.hash='#/p/${pid}'">←</button><h1>지점 목록 (${points.length})</h1></header>
-    <div>
+    <header class="topbar"><button id="bBack">←</button><h1>${reorder ? '순서 바꾸기' : '지점 목록'} (${points.length})</h1>
+      ${points.length > 1 ? `<button id="bMode">${reorder ? '완료' : '순서'}</button>` : ''}</header>
+    ${reorder ? '<div class="pad warnbox" style="margin:10px">☰ 를 누른 채 위아래로 끌거나 ▲▼를 누르세요. "완료"를 누르면 번호를 1부터 다시 매깁니다. (시설 번호도 함께 바뀝니다)</div>' : ''}
+    <div id="plist">
       ${points.length ? '' : '<p class="pad muted">지점이 없습니다. 지도 화면에서 "＋지점"을 누르세요.</p>'}
       ${points.map(p => {
         const rep = p.rep || p.photos[0];
-        return `<a class="list-item" href="#/pt/${p.id}">
+        const inner = `
           ${rep ? `<img src="${urlOf(rep.thumb)}" alt="">` : '<div class="noimg"></div>'}
           <span class="num">${p.no}</span>
           <div style="flex:1">
-            <div><b>사진 ${p.photos.length}</b> · 시설 ${p.facs.length} ${p.rep ? '' : (p.photos.length ? '<small>(★ 미지정)</small>' : '')}</div>
+            <div><b>사진 ${p.photos.length}</b> · 시설 ${p.facs.length} ${p.rep ? '' : (p.photos.length ? '<small>(★ 미지정)</small>' : '')}
+</div>
             <div class="muted">${fmtTime(p.time)} · ${p.acc != null ? '±' + Math.round(p.acc) + 'm' : '지도 위치'} ${esc(p.memo || '')}</div>
-          </div></a>`;
+          </div>`;
+        // 순서 바꾸기 화면은 폭이 좁으므로 작은 사진과 짧은 글만
+        return reorder
+          ? `<div class="list-item" data-id="${p.id}">
+               ${rep ? `<img src="${urlOf(rep.thumb)}" alt="" style="width:48px;height:48px">` : '<div class="noimg" style="width:48px;height:48px"></div>'}
+               <span class="num">${p.no}</span>
+               <div style="flex:1;min-width:0"><b>사진 ${p.photos.length}·시설 ${p.facs.length}</b>
+                 <div class="muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis"><span class="was">원래 ${p.no}</span> ${esc(p.memo || '')}</div></div>
+               <div class="mvs"><button class="mv" data-d="-1">▲</button><button class="mv" data-d="1">▼</button></div>
+               <span class="handle">☰</span></div>`
+          : `<a class="list-item" href="#/pt/${p.id}">${inner}</a>`;
       }).join('')}
-      <p class="pad muted">순서 바꾸기(끌어서 번호 다시 매기기)는 2단계에서 추가됩니다.</p>
     </div>`;
+  $('#bBack').onclick = () => { location.hash = '#/p/' + pid; };
+  if (!reorder) {
+    if ($('#bMode')) $('#bMode').onclick = () => renderList(pid, true);
+    return;
+  }
+
+  const list = $('#plist');
+  // 화면의 번호 원을 현재 순서대로 다시 표시
+  const relabel = () => [...list.children].forEach((it, i) => { it.querySelector('.num').textContent = i + 1; });
+  list.querySelectorAll('.mv').forEach(b => b.onclick = () => {
+    const it = b.closest('.list-item');
+    if (b.dataset.d === '-1' && it.previousElementSibling) list.insertBefore(it, it.previousElementSibling);
+    if (b.dataset.d === '1' && it.nextElementSibling) list.insertBefore(it.nextElementSibling, it);
+    relabel();
+  });
+  // ☰ 끌어서 옮기기 (손가락·마우스 공통 pointer 이벤트)
+  list.querySelectorAll('.handle').forEach(h => {
+    let dragging = null;
+    h.addEventListener('pointerdown', e => {
+      e.preventDefault(); dragging = h.closest('.list-item');
+      dragging.classList.add('dragging'); h.setPointerCapture(e.pointerId);
+    });
+    h.addEventListener('pointermove', e => {
+      if (!dragging) return;
+      const y = e.clientY;
+      if (y < 90) window.scrollBy(0, -12);                       // 화면 끝에서 자동 스크롤
+      if (y > window.innerHeight - 60) window.scrollBy(0, 12);
+      let before = null;
+      for (const it of list.children) {
+        if (it === dragging) continue;
+        const r = it.getBoundingClientRect();
+        if (y < r.top + r.height / 2) { before = it; break; }
+      }
+      if (before !== dragging.nextElementSibling) { list.insertBefore(dragging, before); relabel(); }
+    });
+    const end = () => { if (dragging) { dragging.classList.remove('dragging'); dragging = null; } };
+    h.addEventListener('pointerup', end); h.addEventListener('pointercancel', end);
+  });
+  // 완료: 화면 순서대로 order 1, 2, 3 … 저장 → 번호 다시 매기기
+  $('#bMode').onclick = async () => {
+    const ids = [...list.children].map(it => it.dataset.id);
+    const changed = ids.some((id, i) => points[i].id !== id);
+    for (let i = 0; i < ids.length; i++) {
+      await DB.update('points', ids[i], cur => { cur.order = i + 1; });
+    }
+    if (changed) { await touchProject(pid); toast('번호를 다시 매겼습니다'); }
+    renderList(pid, false);
+  };
+  $('#bBack').onclick = () => {
+    if (confirm('순서 바꾸기를 저장하지 않고 나갈까요?')) renderList(pid, false);
+  };
 }
 
 /* =========================================================
@@ -641,8 +735,14 @@ async function renderFacility(fid) {
       </div>
       ${f.photo ? `<img class="bigphoto" style="margin-top:10px;max-height:40vh" src="${urlOf(f.photo)}" alt="">` : '<p class="muted">시설 사진이 없습니다.</p>'}
 
-      <label class="f">관리상태</label>
+      <label class="f">1. 상태 <small>(관리상태·노후화)</small></label>
       <div class="seg cond" id="cond">${C.conditions.map(c => `<button type="button" data-v="${c}" class="${f.cond === c ? 'on' : ''}">${c}</button>`).join('')}</div>
+      <details ${f.condWork || f.condMgmt ? 'open' : ''} style="margin-top:8px"><summary class="muted" style="font-size:17px;padding:6px 0">2. 작동 · 3. 운영 및 관리 <small>(비우면 상태와 같게 내보냄)</small></summary>
+        <label class="f">2. 작동</label>
+        <div class="seg cond" id="condWork">${C.conditions.map(c => `<button type="button" data-v="${c}" class="${f.condWork === c ? 'on' : ''}">${c}</button>`).join('')}</div>
+        <label class="f">3. 운영 및 관리</label>
+        <div class="seg cond" id="condMgmt">${C.conditions.map(c => `<button type="button" data-v="${c}" class="${f.condMgmt === c ? 'on' : ''}">${c}</button>`).join('')}</div>
+      </details>
 
       <label class="f">문제유형 <small>(여러 개 선택)</small></label>
       <div class="checks" id="probs">${C.problems.map(pr => `<label><input type="checkbox" value="${pr}" ${(f.problems || []).includes(pr) ? 'checked' : ''}>${pr}</label>`).join('')}</div>
@@ -693,6 +793,8 @@ async function renderFacility(fid) {
     });
   }
   seg($('#cond'), v => save({ cond: v }));
+  seg($('#condWork'), v => save({ condWork: v }), true);
+  seg($('#condMgmt'), v => save({ condMgmt: v }), true);
   seg($('#area'), v => { Settings.set('lastArea', v); save({ area: v }); });
   if ($('#mat')) seg($('#mat'), v => save({ material: v }), true);
   if ($('#matText')) $('#matText').addEventListener('input', debounce(e => save({ material: e.target.value })));
@@ -793,7 +895,7 @@ async function renderSettings(pid) {
  * ========================================================= */
 async function renderExport(pid) {
   const bundle = await loadBundle(pid);
-  const { project, points } = bundle;
+  const { project, points, interviews } = bundle;
   let opts = { facNumbering: project.facNumbering || 'point', includeAll: Settings.get('includeAll', true) };
   let result = null;
 
@@ -821,7 +923,7 @@ async function renderExport(pid) {
           ① 카카오톡 → 나와의 채팅 → ＋ → 파일 → 다운로드 폴더의 ZIP 선택<br>
           ② 또는 '내 파일' 앱 → 다운로드 → ZIP 길게 누르기 → 공유 → 카카오톡</div></div>
       </div>
-      <p class="muted">조사 도중에도 수시로 만들어 두면 중간 백업이 됩니다. (ZIP 안의 백업_원본.json으로 2단계부터 다시 불러오기 가능)</p>
+      <p class="muted">조사 도중에도 수시로 만들어 두면 중간 백업이 됩니다. 과업 목록의 "백업 불러오기"로 이 ZIP을 다시 불러올 수 있습니다. 백업용이면 "전체 사진 포함"을 켜 두세요.</p>
     </div>`;
 
   function preview() {
@@ -835,6 +937,10 @@ async function renderExport(pid) {
     if (nRepAuto) w.push(`대표사진(★) 미지정 ${nRepAuto}곳 → 첫 사진을 대표로 넣습니다`);
     if (noAzi.length) w.push(`방위각 없는 사진: ${noAzi.join(', ')}`);
     if (noCond.length) w.push(`관리상태 미입력 시설: ${noCond.join(', ')}`);
+    const iv10 = interviews.filter(iv => Number(iv.years) >= 10).length;
+    if (interviews.length < 3 || iv10 < 3) w.push(`탐문: 지침 기준 거주 10년 이상 3명 이상 (현재 ${interviews.length}명, 10년 이상 ${iv10}명)`);
+    const ivEmpty = interviews.filter(iv => !iv.noDamage && !iv.dmgYear && !iv.opinion).map(iv => iv.no);
+    if (ivEmpty.length) w.push(`면담 내용이 빈 탐문: ${ivEmpty.join(', ')}`);
     $('#warn').innerHTML = w.length ? `<div class="warnbox">${w.map(esc).join('<br>')}</div>` : '';
     const show = (arr, n = 4) => arr.slice(0, n).map(f => f.path.split('/').pop()).join(', ') + (arr.length > n ? ` … (${arr.length}개)` : '');
     $('#tree').textContent =
@@ -842,8 +948,9 @@ async function renderExport(pid) {
       `├ 2장_현장사진/대표/  ${show(files.rep) || '(없음)'}\n` +
       (opts.includeAll ? `├ 2장_현장사진/전체/  ${show(files.all) || '(없음)'}\n` : '') +
       `├ 3장_방재시설/  ${show(files.fac, 3) || '(없음)'}\n` +
-      `├ 현장조사_정리.xlsx  (현장사진목록, 방재시설목록, 좌표)\n` +
-      `├ GIS/  지점.csv, 사진방향.csv, 방재시설.csv, 좌표계.txt\n` +
+      `├ 3장_탐문조사/  ${show(files.iv, 3) || '(사진 없음)'}\n` +
+      `├ 현장조사_정리.xlsx  (현장사진목록, 방재시설목록, 방재시설집계, 탐문조사, 좌표)\n` +
+      `├ GIS/  지점.csv, 사진방향.csv, 방재시설.csv, 탐문.csv, 좌표계.txt\n` +
       `└ 백업_원본.json`;
   }
   preview();
@@ -905,7 +1012,7 @@ const Cam = (() => {
   async function open(c) {
     ctx = c; count = 0; busy = false;
     el('camLast').removeAttribute('src'); el('camCount').textContent = '';
-    el('camLabel').textContent = c.label || `지점 ${c.point.no}`;
+    el('camLabel').textContent = c.label || (c.point ? `지점 ${c.point.no}` : '');
     el('camera').classList.remove('hidden');
     history.pushState({ cam: 1 }, '');           // 뒤로가기 버튼 = 카메라 닫기
     Compass.start();
@@ -940,7 +1047,7 @@ const Cam = (() => {
     const flash = el('camFlash'); flash.classList.add('on'); setTimeout(() => flash.classList.remove('on'), 60);
     try {
       const { blob, method } = await Camera.shoot(Settings.get('camMode', 'hi'), rot);
-      if (ctx.mode === 'facility') {
+      if (ctx.onShot) {                // 시설·탐문 사진: 한 장 찍고 닫기
         const cb = ctx.onShot; close(true); await cb(blob); return;
       }
       const { ph, index } = await addPhoto(ctx.point, blob, azi, azi == null ? 'none' : 'auto', { ...extra, method, rot });
@@ -966,7 +1073,7 @@ const Cam = (() => {
 /* =========================================================
  * 시작
  * ========================================================= */
-const APP_VERSION = 'v3';
+const APP_VERSION = 'v4 (2단계)';
 
 (async function init() {
   await DB.open();
