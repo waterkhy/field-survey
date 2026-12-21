@@ -1083,7 +1083,7 @@ async function renderExport(pid) {
       `├ 현장조사_정리.xlsx  (현장사진목록, 방재시설목록, 방재시설집계, 탐문조사, 좌표)\n` +
       `├ GIS/  지점·사진방향·방재시설·탐문.csv (ArcMap용 CP949), .prj, ArcMap_사용법.txt\n` +
       `│  ├ UTF-8/  같은 CSV의 UTF-8판\n` +
-      `│  └ QGIS/  현장조사.qgs (더블클릭하면 심볼까지 설정된 채 열림) + GeoJSON${project.boundary ? ' + 구역경계' : ''}\n` +
+      `│  └ QGIS/  현장조사.qgs (심볼·삽도 조판 3개 포함) + GeoJSON${project.boundary ? ' + 구역경계' : ''}\n` +
       `└ 백업_원본.json`;
   }
   preview();
@@ -1206,7 +1206,7 @@ const Cam = (() => {
 /* =========================================================
  * 시작
  * ========================================================= */
-const APP_VERSION = 'v5 (3단계)';
+const APP_VERSION = 'v6 (3단계+삽도)';
 
 (async function init() {
   await DB.open();

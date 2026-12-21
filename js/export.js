@@ -196,7 +196,8 @@ const Exporter = (() => {
     zip.file('GIS/QGIS/방재시설.geojson', gj('방재시설', gFc));
     zip.file('GIS/QGIS/탐문.geojson', gj('탐문', gIv));
     zip.file('GIS/QGIS/구역경계.geojson', gj('구역경계', Boundary.toFeatures(project.boundary)));
-    zip.file('GIS/QGIS/현장조사.qgs', await qgisProject(project, epsg, [...points, ...interviews]));
+    zip.file('GIS/QGIS/현장조사.qgs', await qgisProject(project, epsg, {
+      all: [...points, ...interviews], points, interviews, facs: points.filter(p => p.facs.length) }));
 
     // ---- 엑셀 ----
     onProgress('엑셀 만드는 중');
@@ -326,19 +327,51 @@ const Exporter = (() => {
     return { blob, name, files };
   }
 
-  /* QGIS 프로젝트: 틀의 좌표계·제목·처음 화면 범위를 이 과업에 맞게 채운다 */
-  async function qgisProject(project, epsg, items) {
+  /* QGIS 프로젝트: 틀의 좌표계·제목·화면 범위, 삽도 조판 3개의 범위·축척 막대를 이 과업에 맞게 채운다
+   *  groups.all: 처음 화면, groups.facs / interviews / points: 방재시설·탐문조사·사진촬영 위치도 */
+  async function qgisProject(project, epsg, groups) {
     const tpl = await (await fetch('config/qgis_template.qgs')).text();
-    // 처음 화면 범위: 지점·탐문·경계를 모두 담고 20% 여유, 최소 300m
-    const ll = items.filter(o => o.lat != null).map(o => [o.lat, o.lng]);
-    if (project.boundary) project.boundary.parts.forEach(pt => ll.push(...pt.pts));
-    if (!ll.length) ll.push([36.0, 128.6]);
-    const xs = [], ys = [];
-    ll.forEach(([lat, lng]) => { const c = Geo.toXY(lat, lng, epsg); xs.push(c.x); ys.push(c.y); });
-    const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
-    const half = Math.max(150, (Math.max(...xs) - Math.min(...xs)) * 0.6, (Math.max(...ys) - Math.min(...ys)) * 0.6);
+    // 경위도 목록 → 평면좌표 범위 (사업지구 경계는 항상 포함)
+    const bbox = items => {
+      const ll = items.filter(o => o.lat != null).map(o => [o.lat, o.lng]);
+      if (project.boundary) project.boundary.parts.forEach(pt => ll.push(...pt.pts));
+      if (!ll.length) return null;
+      const xs = [], ys = [];
+      ll.forEach(([lat, lng]) => { const c = Geo.toXY(lat, lng, epsg); xs.push(c.x); ys.push(c.y); });
+      return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
+    };
+    const whole = bbox(groups.all) || (() => { const c = Geo.toXY(36.0, 128.6, epsg); return { x0: c.x, x1: c.x, y0: c.y, y1: c.y }; })();
+    // 처음 화면 범위: 20% 여유, 최소 300m
+    const cx = (whole.x0 + whole.x1) / 2, cy = (whole.y0 + whole.y1) / 2;
+    const half = Math.max(150, (whole.x1 - whole.x0) * 0.6, (whole.y1 - whole.y0) * 0.6);
+
+    /* 삽도(16×23cm): 대상이 지도 가운데 75% 안에 들어가는 가장 작은 '깔끔한 축척'을 고른다
+     * (모서리의 방위표·범례·축척 막대와 겹치지 않게). 축척 막대 한 칸은 약 17mm가 되는 깔끔한 값 */
+    const W = 0.160, H = 0.230;   // m (종이)
+    const SCALES = [500, 600, 800, 1000, 1200, 1500, 2000, 2500, 3000, 4000, 5000, 6000, 8000, 10000, 12000, 15000, 20000, 25000, 30000, 40000, 50000];
+    const SEGS = [5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000];
+    const fig = items => {
+      const bb = bbox(items) || whole;
+      const need = Math.max((bb.x1 - bb.x0) / (W * 0.75), (bb.y1 - bb.y0) / (H * 0.75), 1);
+      const scale = SCALES.find(v => v >= need) || Math.ceil(need / 10000) * 10000;
+      const mx = (bb.x0 + bb.x1) / 2, my = (bb.y0 + bb.y1) / 2;
+      const target = scale * 0.017;
+      const seg = SEGS.reduce((a, v) => Math.abs(v - target) < Math.abs(a - target) ? v : a, SEGS[0]);
+      return { xmin: mx - scale * W / 2, xmax: mx + scale * W / 2, ymin: my - scale * H / 2, ymax: my + scale * H / 2, seg, scale };
+    };
+    const figs = {
+      FAC: fig(groups.facs.length ? groups.facs : groups.points),
+      IV: fig(groups.interviews.length ? groups.interviews : groups.points),
+      PH: fig(groups.points),
+    };
     const def = (Geo.CRS[epsg] || Geo.CRS['EPSG:5187']).def;
-    return tpl
+    let out = tpl;
+    for (const [k, f] of Object.entries(figs)) {
+      out = out.split(`{{${k}_XMIN}}`).join(f.xmin.toFixed(2)).split(`{{${k}_XMAX}}`).join(f.xmax.toFixed(2))
+        .split(`{{${k}_YMIN}}`).join(f.ymin.toFixed(2)).split(`{{${k}_YMAX}}`).join(f.ymax.toFixed(2))
+        .split(`{{${k}_SEG}}`).join(String(f.seg));
+    }
+    return out
       .split('{{SRS}}').join(`<spatialrefsys><proj4>${def}</proj4><authid>${epsg}</authid></spatialrefsys>`)
       .split('{{TITLE}}').join(xmlEsc(project.name))
       .split('{{XMIN}}').join((cx - half).toFixed(2)).split('{{XMAX}}').join((cx + half).toFixed(2))
@@ -398,9 +431,16 @@ const Exporter = (() => {
       '■ QGIS (3.x 이상)',
       '   - 압축 푼 GIS/QGIS 폴더의 현장조사.qgs를 더블클릭하면',
       '     지점(주황 원·번호), 사진방향 화살표(AZI 회전, 대표=빨강), 방재시설, 탐문, 사업지구 경계(빨간 점선),',
-      '     배경지도(OpenStreetMap, 인터넷 필요)가 설정된 채로 열립니다.',
+      '     배경지도(OpenStreetMap, 인터넷 필요)가 설정된 채로 열립니다. (QGIS 화면에는 모두 겹쳐 보이고, 삽도에는 따로 나옴)',
       `   - 프로젝트 좌표계는 ${epsg}, GeoJSON 파일은 WGS84 경위도입니다(QGIS가 자동 변환).`,
       '   - QGIS 폴더의 파일들은 같은 폴더에 함께 두어야 합니다(프로젝트가 상대 경로로 찾음).',
+      '',
+      '■ QGIS 삽도 (16 × 23 cm, 200 dpi)',
+      '   - 프로젝트 → 조판 관리자(또는 조판 메뉴)에 방재시설위치도·탐문조사위치도·사진촬영위치도가 들어 있습니다.',
+      '   - 각 삽도에는 사업지구 경계와 그 그림의 위치만 나옵니다(번호 원). 방위표·축척 막대·범례도 들어 있습니다.',
+      '   - 수치지도·유역경계 등 직접 올린 레이어는 세 삽도에 모두 나옵니다. 배경지도를 안 쓰면 OpenStreetMap을 끄세요.',
+      '   - 지도 범위와 축척은 깔끔한 값(1:1,200 등)으로 미리 맞춰 두었습니다. 조판에서 지도를 선택해 축척만 바꾸면 됩니다.',
+      '   - 내보내기: 조판 창 → 레이아웃 → 이미지로 내보내기(해상도 200 dpi가 기본값).',
       '',
     ].join('\r\n');
   }

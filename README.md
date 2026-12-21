@@ -67,7 +67,10 @@ ZIP을 **먼저 압축 해제**한 뒤 쓰세요.
   방재시설, 탐문, 사업지구 경계(빨간 점선), OpenStreetMap 배경이 설정된 채 열립니다.
 - **ArcMap 10.1**: `GIS/ArcMap_사용법.txt` 순서대로. File → Add Data → Add XY Data → `지점.csv`(CP949) →
   X/Y 필드 → 좌표계는 `좌표계_EPSG5187.prj`를 Import. 화살표 회전은 Advanced → Rotation → `AZI`, 방식 **Geographic**.
-- QGIS 프로젝트의 심볼을 바꾸려면 `tools/make_qgis_template.py`를 고쳐 QGIS 파이썬으로 실행하면
+- **삽도**: QGIS 조판에 방재시설위치도·탐문조사위치도·사진촬영위치도(16×23cm, 200dpi)가 들어 있습니다.
+  방위표(오른쪽 위), 축척 막대(왼쪽 아래), 범례(오른쪽 아래)가 있고, 지도 범위·축척은 과업에 맞게 미리 채워집니다.
+  각 삽도에는 사업지구와 그 그림의 위치만 나오고(`@map_id`로 구분), 직접 올린 수치지도 등은 세 삽도에 모두 나옵니다.
+- QGIS 프로젝트의 심볼·조판을 바꾸려면 `tools/make_qgis_template.py`를 고쳐 QGIS 파이썬으로 실행하면
   `config/qgis_template.qgs`가 다시 만들어집니다.
 
 ## 방위각 계산 방식
@@ -101,7 +104,7 @@ lib/                    Leaflet 1.9.4, proj4 2.12.1, JSZip 3.10.1, SheetJS 0.20.
 ```
 
 빌드 과정이 없습니다. 파일을 고치고 GitHub에 올리면 바로 반영됩니다.
-고친 뒤에는 `sw.js`의 `CACHE = 'field-survey-v5'` 숫자를 올려야 휴대폰이 새 파일을 받습니다.
+고친 뒤에는 `sw.js`의 `CACHE = 'field-survey-v6'` 숫자를 올려야 휴대폰이 새 파일을 받습니다.
 
 ## 개발 단계
 

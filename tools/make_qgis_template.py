@@ -1,7 +1,7 @@
 """
 make_qgis_template.py — config/qgis_template.qgs(QGIS 프로젝트 틀) 다시 만들기
 
-  심볼(주황 원·번호 라벨, AZI로 도는 화살표, 경계 빨간 점선 등)을 고치고 싶을 때 이 파일을 고친 뒤 실행한다.
+  심볼(주황 원·번호 라벨, AZI로 도는 화살표, 경계 빨간 일점쇄선 등)과 삽도 조판 3개(16×23cm, 200dpi)를 고치고 싶을 때 이 파일을 고친 뒤 실행한다.
   실행: "C:\\Program Files\\QGIS x.y.z\\bin\\python-qgis.bat" tools\\make_qgis_template.py
   가짜 좌표(경북 36.0N 128.6E 부근)로 임시 GeoJSON을 만들어 프로젝트를 저장한 뒤,
   좌표계·제목·화면범위를 {{SRS}} {{TITLE}} {{XMIN}} … 자리표시로 바꿔 config/qgis_template.qgs에 쓴다.
@@ -41,46 +41,142 @@ def label(l, field, size=10, color='#000000', buf='#ffffff', place=None, dist=0,
     s.dist = dist
     l.setLabeling(QgsVectorLayerSimpleLabeling(s)); l.setLabelsEnabled(True)
 
-# 구역경계: 빨간 점선, 채움 없음
+from qgis.PyQt.QtCore import Qt, QPointF
+import base64
+
+# ---------------------------------------------------------------
+# 지도마다 보이는 레이어 정하기 (@map_id)
+#   QGIS 화면(canvas)에는 모두 보이고, 삽도 조판의 지도에는 그 그림에 필요한 것만 보인다.
+#   조판 지도 id: 방재시설 / 탐문 / 사진   (테마 대신 식을 써서, 나중에 올린 수치지도는 모든 삽도에 그대로 보임)
+#   범례를 그릴 때는 @map_id가 비어 있을 수 있어 coalesce로 처리
+# ---------------------------------------------------------------
+def show_in(*ids):
+    lst = ", ".join("'" + i + "'" for i in ('', 'canvas') + ids)
+    return QgsProperty.fromExpression(f"coalesce(@map_id, '') IN ({lst})")
+def only_in(*ids):
+    lst = ", ".join("'" + i + "'" for i in ids)
+    return QgsProperty.fromExpression(f"coalesce(@map_id, '') IN ({lst})")
+def not_in(*ids):
+    lst = ", ".join("'" + i + "'" for i in ids)
+    return QgsProperty.fromExpression(f"coalesce(@map_id, '') NOT IN ({lst})")
+def enable_when(sym, prop):
+    for i in range(sym.symbolLayerCount()):
+        sym.symbolLayer(i).setDataDefinedProperty(QgsSymbolLayer.Property.LayerEnabled, prop)
+
+def font(name='Malgun Gothic', bold=True):
+    f = QFont(name); f.setBold(bold); return f
+def num_label(l, prop):
+    """주황 원 가운데 흰 번호 (보고서 위치도 양식)"""
+    s = QgsPalLayerSettings(); s.fieldName = 'NO'
+    t = QgsTextFormat(); t.setFont(font()); t.setSize(9); t.setColor(QColor('#ffffff'))
+    s.setFormat(t); s.placement = QgsPalLayerSettings.Placement.OverPoint
+    s.dataDefinedProperties().setProperty(QgsPalLayerSettings.Property.Show, prop)
+    # '7-1'처럼 긴 번호는 글자를 줄임
+    s.dataDefinedProperties().setProperty(QgsPalLayerSettings.Property.Size, QgsProperty.fromExpression("if(length(to_string(\"NO\")) > 2, 6.5, 9)"))
+    l.setLabeling(QgsVectorLayerSimpleLabeling(s)); l.setLabelsEnabled(True)
+def circle(prop):
+    sym = QgsMarkerSymbol.createSimple({'name': 'circle', 'color': '#ff8c00', 'outline_color': '#ffffff', 'outline_width': '0.4', 'size': '5.5'})
+    enable_when(sym, prop); return sym
+
+# 구역경계(사업지구): 빨간 일점쇄선, 탐문조사위치도(넓은 범위)만 실선
 b = lyr('구역경계')
-from qgis.PyQt.QtCore import Qt
-fill = QgsFillSymbol(); fill.changeSymbolLayer(0, QgsSimpleFillSymbolLayer(QColor(0,0,0,0), Qt.BrushStyle.NoBrush, QColor('#e00000'), Qt.PenStyle.DashLine, 0.8))
+fill = QgsFillSymbol()
+dashdot = QgsSimpleLineSymbolLayer(QColor('#ff0000'), 0.6); dashdot.setPenStyle(Qt.PenStyle.DashDotLine)
+solid = QgsSimpleLineSymbolLayer(QColor('#ff0000'), 0.7)
+fill.changeSymbolLayer(0, dashdot); fill.appendSymbolLayer(solid)
+dashdot.setDataDefinedProperty(QgsSymbolLayer.Property.LayerEnabled, not_in('탐문'))
+solid.setDataDefinedProperty(QgsSymbolLayer.Property.LayerEnabled, only_in('탐문'))
 b.renderer().setSymbol(fill)
 
-# 사진방향: 화살표(원 바깥), AZI 회전(북쪽 기준 시계방향), 대표=빨강, 나머지=파랑
+# 사진방향: 검은 화살표(번호 원 바깥에서 시작), AZI 회전(진북 기준 시계방향) — 사진촬영위치도에만
 ph = lyr('사진방향')
-def arrow(color):
-    sym = QgsMarkerSymbol()
-    stem = QgsSimpleMarkerSymbolLayer(Qgis.MarkerShape.Line, 5.0); stem.setStrokeColor(QColor(color)); stem.setStrokeWidth(0.7); stem.setOffset(__import__('qgis.PyQt.QtCore',fromlist=['QPointF']).QPointF(0,-5.6))
-    head = QgsSimpleMarkerSymbolLayer(Qgis.MarkerShape.Triangle, 2.8); head.setColor(QColor(color)); head.setStrokeColor(QColor('#ffffff')); head.setStrokeWidth(0.2); head.setOffset(__import__('qgis.PyQt.QtCore',fromlist=['QPointF']).QPointF(0,-8.4))
-    head.setAngle(0)
-    sym.changeSymbolLayer(0, stem); sym.appendSymbolLayer(head)
-    sym.setDataDefinedAngle(QgsProperty.fromField('AZI'))
-    return sym
-cats = [QgsRendererCategory(1, arrow('#d00000'), '대표사진'), QgsRendererCategory(0, arrow('#1565c0'), '기타 사진')]
-ph.setRenderer(QgsCategorizedSymbolRenderer('REP', cats))
+sym = QgsMarkerSymbol()
+stem = QgsSimpleMarkerSymbolLayer(Qgis.MarkerShape.Line, 3.4); stem.setStrokeColor(QColor('#000000')); stem.setStrokeWidth(0.35); stem.setOffset(QPointF(0, -4.6))
+head = QgsSimpleMarkerSymbolLayer(Qgis.MarkerShape.Triangle, 1.9); head.setColor(QColor('#000000')); head.setStrokeColor(QColor('#000000')); head.setStrokeWidth(0.1); head.setOffset(QPointF(0, -6.4))
+sym.changeSymbolLayer(0, stem); sym.appendSymbolLayer(head)
+sym.setDataDefinedAngle(QgsProperty.fromField('AZI'))
+enable_when(sym, show_in('사진'))
+ph.renderer().setSymbol(sym)
 
-# 지점: 주황 원 + 가운데 흰 번호
-pt = lyr('지점')
-ms = QgsMarkerSymbol.createSimple({'name':'circle','color':'#ff7a00','outline_color':'#ffffff','outline_width':'0.5','size':'5.5'})
-pt.renderer().setSymbol(ms)
-label(pt, 'NO', 9, '#ffffff', '', QgsPalLayerSettings.Placement.OverPoint)
-
-# 방재시설: 초록 네모 + 이름
-fc = lyr('방재시설')
-fc.renderer().setSymbol(QgsMarkerSymbol.createSimple({'name':'square','color':'#2e7d32','outline_color':'#ffffff','size':'3'}))
-label(fc, "concat('(', \"NO\", ') ', \"TYPE_KR\")", 8, '#1b5e20', '#ffffff', QgsPalLayerSettings.Placement.AroundPoint, 2, True)
-
-# 탐문: 파란 네모 + 탐N
-iv = lyr('탐문')
-iv.renderer().setSymbol(QgsMarkerSymbol.createSimple({'name':'square','color':'#1565c0','outline_color':'#ffffff','size':'4'}))
-label(iv, 'LABEL', 8, '#0d47a1', '#ffffff', QgsPalLayerSettings.Placement.AroundPoint, 2)
+# 지점(사진촬영위치), 방재시설, 탐문: 모두 주황 원 + 흰 번호, 각자 자기 삽도에만
+pt = lyr('지점'); pt.renderer().setSymbol(circle(show_in('사진'))); num_label(pt, show_in('사진'))
+fc = lyr('방재시설'); fc.renderer().setSymbol(circle(show_in('방재시설'))); num_label(fc, show_in('방재시설'))
+iv = lyr('탐문'); iv.renderer().setSymbol(circle(show_in('탐문'))); num_label(iv, show_in('탐문'))
 
 osm = QgsRasterLayer('type=xyz&url=https://tile.openstreetmap.org/{z}/{x}/{y}.png&zmax=19&zmin=0', 'OpenStreetMap', 'wms')
 for l in [osm, b, iv, fc, ph, pt]: prj.addMapLayer(l)
 prj.writeEntry('Paths', '/Absolute', False)
 ext0 = QgsCoordinateTransform(b.crs(), prj.crs(), prj).transformBoundingBox(b.extent()); ext0.scale(1.5)
 prj.viewSettings().setDefaultViewExtent(QgsReferencedRectangle(ext0, prj.crs()))
+
+# ---------------------------------------------------------------
+# 삽도 조판 3개: 16 × 23 cm, 200 dpi (사용자 보고서 위치도 양식)
+#   지도는 쪽 전체, 오른쪽 위 방위표, 왼쪽 아래 축척 막대(0·25·50 m), 오른쪽 아래 테두리 범례
+#   지도 범위와 축척 막대 간격은 앱이 내보낼 때 과업에 맞게 채운다({{FAC_XMIN}} …)
+# ---------------------------------------------------------------
+COMPASS = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="-64 -64 128 128">
+<g stroke="#000" stroke-width="1.2" stroke-linejoin="round">
+<circle r="21" fill="none" stroke-width="1.6"/><circle r="16" fill="none"/>
+<g id="d"><polygon points="0,-31 4.5,-4.5 0,0" fill="#000"/><polygon points="0,-31 -4.5,-4.5 0,0" fill="#fff"/></g>
+<use href="#d" transform="rotate(45)"/><use href="#d" transform="rotate(135)"/><use href="#d" transform="rotate(225)"/><use href="#d" transform="rotate(315)"/>
+<g id="m"><polygon points="0,-48 7.5,-7.5 0,0" fill="#fff"/><polygon points="0,-48 -7.5,-7.5 0,0" fill="#000"/></g>
+<use href="#m" transform="rotate(90)"/><use href="#m" transform="rotate(180)"/><use href="#m" transform="rotate(270)"/>
+</g>
+<g font-family="Times New Roman" font-weight="bold" font-size="17" text-anchor="middle" fill="#000">
+<text x="0" y="-50">N</text><text x="0" y="63">S</text><text x="-57" y="6">W</text><text x="57" y="6">E</text></g>
+</svg>"""
+COMPASS_B64 = 'base64:' + base64.b64encode(COMPASS.encode('utf-8')).decode('ascii')
+
+W, H = 160, 230
+def make_layout(name, map_id, legend_label, legend_layer):
+    lay = QgsPrintLayout(prj); lay.initializeDefaults(); lay.setName(name)
+    lay.pageCollection().page(0).setPageSize(QgsLayoutSize(W, H))
+    lay.renderContext().setDpi(200)
+    m = QgsLayoutItemMap(lay); m.setId(map_id)
+    lay.addLayoutItem(m)
+    m.attemptMove(QgsLayoutPoint(0, 0)); m.attemptResize(QgsLayoutSize(W, H))
+    m.setCrs(prj.crs()); m.setExtent(QgsRectangle(ext0.center().x() - 80, ext0.center().y() - 115, ext0.center().x() + 80, ext0.center().y() + 115))
+    m.setFrameEnabled(False); m.setBackgroundColor(QColor('#ffffff'))
+    # 방위표
+    pic = QgsLayoutItemPicture(lay); lay.addLayoutItem(pic)
+    pic.setPicturePath(COMPASS_B64, Qgis.PictureFormat.SVG)
+    pic.attemptMove(QgsLayoutPoint(131.5, 7.5)); pic.attemptResize(QgsLayoutSize(21, 21))
+    pic.setId('방위표')
+    # 축척 막대: 흑백 한 줄 막대, 왼쪽 아래
+    sb = QgsLayoutItemScaleBar(lay); lay.addLayoutItem(sb)
+    sb.setStyle('Single Box'); sb.setLinkedMap(m)
+    sb.setUnits(Qgis.DistanceUnit.Meters); sb.setUnitLabel('m'); sb.setMapUnitsPerScaleBarUnit(1)
+    sb.setSegmentSizeMode(Qgis.ScaleBarSegmentSizeMode.Fixed); sb.setUnitsPerSegment(25)
+    sb.setNumberOfSegments(2); sb.setNumberOfSegmentsLeft(0)
+    sb.setHeight(3.2); sb.setLabelBarSpace(1.2); sb.setBoxContentSpace(0)
+    tf = QgsTextFormat(); tf.setFont(font('Arial', False)); tf.setSize(12); tf.setColor(QColor('#000000'))
+    sb.setTextFormat(tf)
+    sb.setFrameEnabled(False); sb.setBackgroundEnabled(False)
+    sb.setId('축척'); sb.attemptMove(QgsLayoutPoint(10.5, 209.5))
+    # 범례: 흰 바탕 검은 테두리, 제목 없음, 사업지구 + 해당 위치
+    lg = QgsLayoutItemLegend(lay); lay.addLayoutItem(lg)
+    lg.setLinkedMap(m); lg.setSyncMode(Qgis.LegendSyncMode.Manual); lg.setTitle('')
+    root = lg.model().rootGroup(); root.removeAllChildren()
+    n1 = root.addLayer(b); n1.setName('사업지구'); n1.setCustomProperty('legend/title-label', '사업지구')
+    n2 = root.addLayer(legend_layer); n2.setName(legend_label); n2.setCustomProperty('legend/title-label', legend_label)
+    for n in (n1, n2): QgsLegendRenderer.setNodeLegendStyle(n, QgsLegendStyle.Style.Hidden)
+    # 사업지구는 선 모양으로 (기본 사각형 대신)
+    n1.setPatchShape(QgsLegendPatchShape(Qgis.SymbolType.Fill, QgsGeometry.fromWkt('Polygon((0 0.5, 1 0.5, 1 0.5, 0 0.5))'), False))
+    st = QgsTextFormat(); st.setFont(font()); st.setSize(11); st.setColor(QColor('#000000'))
+    lg.rstyle(QgsLegendStyle.Style.SymbolLabel).setTextFormat(st)
+    lg.rstyle(QgsLegendStyle.Style.Symbol).setMargin(QgsLegendStyle.Side.Top, 1.0)
+    lg.setSymbolWidth(7); lg.setSymbolHeight(4); lg.setBoxSpace(1.8); lg.setColumnSpace(3)
+    lg.setFrameEnabled(True); lg.setFrameStrokeWidth(QgsLayoutMeasurement(0.5)); lg.setFrameStrokeColor(QColor('#000000'))
+    lg.setBackgroundEnabled(True); lg.setBackgroundColor(QColor('#ffffff'))
+    lg.setResizeToContents(True); lg.setId('범례')
+    lg.adjustBoxSize()
+    lg.setReferencePoint(QgsLayoutItem.ReferencePoint.LowerRight); lg.attemptMove(QgsLayoutPoint(149.5, 220.5))
+    prj.layoutManager().addLayout(lay)
+    return lay
+
+make_layout('방재시설위치도', '방재시설', '방재시설위치', fc)
+make_layout('탐문조사위치도', '탐문', '탐문조사위치', iv)
+make_layout('사진촬영위치도', '사진', '사진촬영위치', pt)
 print(prj.write(os.path.join(d, '현장조사.qgs')))
 
 
@@ -94,6 +190,15 @@ s=re.sub(r' saveDateTime="[^"]*" saveUser="[^"]*" saveUserFull="[^"]*"','',s)
 s=s.replace('projectname="현장조사"','projectname="{{TITLE}}"').replace('<title>현장조사</title>','<title>{{TITLE}}</title>')
 s=re.sub(r'<author>[^<]*</author>','<author></author>',s)
 s=re.sub(r'<creation>[^<]*</creation>','<creation></creation>',s)
+# 조판별 지도 범위와 축척 막대 간격 → {{FAC_XMIN}}, {{FAC_SEG}} …
+for lname, key in (('방재시설위치도', 'FAC'), ('탐문조사위치도', 'IV'), ('사진촬영위치도', 'PH')):
+    i = s.index(f'name="{lname}"'); i0 = s.rindex('<Layout ', 0, i); i1 = s.index('</Layout>', i)
+    blk = s[i0:i1]
+    blk, n = re.subn(r'<Extent [^>]*/>', f'<Extent xmax="{{{{{key}_XMAX}}}}" xmin="{{{{{key}_XMIN}}}}" ymax="{{{{{key}_YMAX}}}}" ymin="{{{{{key}_YMIN}}}}"/>', blk)
+    assert n == 1, (lname, n)
+    blk, n = re.subn(r'numUnitsPerSegment="[^"]*"', f'numUnitsPerSegment="{{{{{key}_SEG}}}}"', blk)
+    assert n == 1, (lname, n)
+    s = s[:i0] + blk + s[i1:]
 assert 'saveUser' not in s   # PC 사용자 이름이 남지 않게
 open(os.path.join(ROOT, 'config', 'qgis_template.qgs'),'w',encoding='utf-8',newline='\n').write(s)
 print(len(s), s.count('{{'))
