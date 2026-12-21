@@ -5,7 +5,7 @@
  *  ★ 앱 파일을 고쳐서 배포할 때는 아래 CACHE 버전 숫자를 반드시 올린다.
  *    (그래야 휴대폰이 새 파일을 받는다)
  * ========================================================= */
-const CACHE = 'field-survey-v6';
+const CACHE = 'field-survey-v7';
 const ASSETS = [
   './',
   'index.html',

@@ -142,17 +142,27 @@ def make_layout(name, map_id, legend_label, legend_layer):
     pic.setPicturePath(COMPASS_B64, Qgis.PictureFormat.SVG)
     pic.attemptMove(QgsLayoutPoint(131.5, 7.5)); pic.attemptResize(QgsLayoutSize(21, 21))
     pic.setId('방위표')
-    # 축척 막대: 흑백 한 줄 막대, 왼쪽 아래
-    sb = QgsLayoutItemScaleBar(lay); lay.addLayoutItem(sb)
-    sb.setStyle('Single Box'); sb.setLinkedMap(m)
-    sb.setUnits(Qgis.DistanceUnit.Meters); sb.setUnitLabel('m'); sb.setMapUnitsPerScaleBarUnit(1)
-    sb.setSegmentSizeMode(Qgis.ScaleBarSegmentSizeMode.Fixed); sb.setUnitsPerSegment(25)
-    sb.setNumberOfSegments(2); sb.setNumberOfSegmentsLeft(0)
-    sb.setHeight(3.2); sb.setLabelBarSpace(1.2); sb.setBoxContentSpace(0)
-    tf = QgsTextFormat(); tf.setFont(font('Arial', False)); tf.setSize(12); tf.setColor(QColor('#000000'))
-    sb.setTextFormat(tf)
-    sb.setFrameEnabled(False); sb.setBackgroundEnabled(False)
-    sb.setId('축척'); sb.attemptMove(QgsLayoutPoint(10.5, 209.5))
+    # 축척 막대 (보고서 양식: 흑백 4칸, 숫자는 0·가운데·끝만)
+    #   QGIS 막대는 칸마다 숫자를 붙이므로 같은 길이의 막대 2개를 겹친다.
+    #   ① '축척칸': 흑백 4칸(칸 = 간격/2), 숫자는 투명  ② '축척': 선은 투명, 2칸 숫자(0·간격·2×간격 m)만 보임
+    def scalebar(item_id, style, segs, units, text_color, line_alpha=255):
+        sb = QgsLayoutItemScaleBar(lay); lay.addLayoutItem(sb)
+        sb.setStyle(style); sb.setLinkedMap(m)
+        sb.setUnits(Qgis.DistanceUnit.Meters); sb.setUnitLabel('m'); sb.setMapUnitsPerScaleBarUnit(1)
+        sb.setSegmentSizeMode(Qgis.ScaleBarSegmentSizeMode.Fixed); sb.setUnitsPerSegment(units)
+        sb.setNumberOfSegments(segs); sb.setNumberOfSegmentsLeft(0)
+        sb.setHeight(3.2); sb.setLabelBarSpace(1.2); sb.setBoxContentSpace(0)
+        tf = QgsTextFormat(); tf.setFont(font('Arial', False)); tf.setSize(12); tf.setColor(QColor('#000000'))
+        if text_color is None: tf.setOpacity(0)   # 숫자 숨김
+        sb.setTextFormat(tf)
+        if line_alpha == 0:
+            ls = QgsLineSymbol.createSimple({'line_color': '0,0,0,0', 'line_width': '0'})
+            sb.setLineSymbol(ls); sb.setDivisionLineSymbol(ls.clone()); sb.setSubdivisionLineSymbol(ls.clone())
+        sb.setFrameEnabled(False); sb.setBackgroundEnabled(False)
+        sb.setId(item_id); sb.attemptMove(QgsLayoutPoint(10.5, 209.5))
+        return sb
+    scalebar('축척칸', 'Single Box', 4, 12.5, None)
+    scalebar('축척', 'Line Ticks Up', 2, 25, '#000000', 0)
     # 범례: 흰 바탕 검은 테두리, 제목 없음, 사업지구 + 해당 위치
     lg = QgsLayoutItemLegend(lay); lay.addLayoutItem(lg)
     lg.setLinkedMap(m); lg.setSyncMode(Qgis.LegendSyncMode.Manual); lg.setTitle('')
@@ -196,8 +206,13 @@ for lname, key in (('방재시설위치도', 'FAC'), ('탐문조사위치도', '
     blk = s[i0:i1]
     blk, n = re.subn(r'<Extent [^>]*/>', f'<Extent xmax="{{{{{key}_XMAX}}}}" xmin="{{{{{key}_XMIN}}}}" ymax="{{{{{key}_YMAX}}}}" ymin="{{{{{key}_YMIN}}}}"/>', blk)
     assert n == 1, (lname, n)
-    blk, n = re.subn(r'numUnitsPerSegment="[^"]*"', f'numUnitsPerSegment="{{{{{key}_SEG}}}}"', blk)
-    assert n == 1, (lname, n)
+    def seg_ph(tag, ph):
+        t2, k = re.subn(r'numUnitsPerSegment="[^"]*"', f'numUnitsPerSegment="{{{{{ph}}}}}"', tag); assert k == 1; return t2
+    tags = [mm for mm in re.finditer(r'<LayoutItem [^>]*numUnitsPerSegment[^>]*>', blk)]
+    assert len(tags) == 2, (lname, len(tags))
+    for mm in reversed(tags):
+        ph = f'{key}_SEGH' if 'id="축척칸"' in mm.group(0) else f'{key}_SEG'
+        blk = blk[:mm.start()] + seg_ph(mm.group(0), ph) + blk[mm.end():]
     s = s[:i0] + blk + s[i1:]
 assert 'saveUser' not in s   # PC 사용자 이름이 남지 않게
 open(os.path.join(ROOT, 'config', 'qgis_template.qgs'),'w',encoding='utf-8',newline='\n').write(s)

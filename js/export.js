@@ -346,7 +346,7 @@ const Exporter = (() => {
     const half = Math.max(150, (whole.x1 - whole.x0) * 0.6, (whole.y1 - whole.y0) * 0.6);
 
     /* 삽도(16×23cm): 대상이 지도 가운데 75% 안에 들어가는 가장 작은 '깔끔한 축척'을 고른다
-     * (모서리의 방위표·범례·축척 막대와 겹치지 않게). 축척 막대 한 칸은 약 17mm가 되는 깔끔한 값 */
+     * (모서리의 방위표·범례·축척 막대와 겹치지 않게). 축척 막대 숫자 간격은 약 17mm가 되는 깔끔한 값 */
     const W = 0.160, H = 0.230;   // m (종이)
     const SCALES = [500, 600, 800, 1000, 1200, 1500, 2000, 2500, 3000, 4000, 5000, 6000, 8000, 10000, 12000, 15000, 20000, 25000, 30000, 40000, 50000];
     const SEGS = [5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000];
@@ -369,7 +369,8 @@ const Exporter = (() => {
     for (const [k, f] of Object.entries(figs)) {
       out = out.split(`{{${k}_XMIN}}`).join(f.xmin.toFixed(2)).split(`{{${k}_XMAX}}`).join(f.xmax.toFixed(2))
         .split(`{{${k}_YMIN}}`).join(f.ymin.toFixed(2)).split(`{{${k}_YMAX}}`).join(f.ymax.toFixed(2))
-        .split(`{{${k}_SEG}}`).join(String(f.seg));
+        .split(`{{${k}_SEGH}}`).join(String(f.seg / 2))     // 흑백 4칸 막대 (한 칸 = 간격/2)
+        .split(`{{${k}_SEG}}`).join(String(f.seg));        // 숫자 막대 (0 · 간격 · 2×간격 m)
     }
     return out
       .split('{{SRS}}').join(`<spatialrefsys><proj4>${def}</proj4><authid>${epsg}</authid></spatialrefsys>`)
