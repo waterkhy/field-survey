@@ -171,7 +171,7 @@ async function renderNewProject() {
     const fd = new FormData(e.target);
     const p = {
       id: DB.newId(), name: fd.get('name').trim(), date: fd.get('date'), surveyor: fd.get('surveyor').trim(),
-      epsg: fd.get('epsg'), declination: Number(fd.get('decl') || 0), facNumbering: 'point', createdAt: Date.now(),
+      epsg: fd.get('epsg'), declination: Number(fd.get('decl') || 0), facNumbering: 'serial', createdAt: Date.now(),
     };
     Settings.set('lastEpsg', p.epsg); Settings.set('lastSurveyor', p.surveyor); Settings.set('lastDecl', p.declination);
     await DB.put('projects', p);
@@ -1027,7 +1027,7 @@ async function renderSettings(pid) {
 async function renderExport(pid) {
   const bundle = await loadBundle(pid);
   const { project, points, interviews } = bundle;
-  let opts = { facNumbering: project.facNumbering || 'point', includeAll: Settings.get('includeAll', true) };
+  let opts = { facNumbering: project.facNumbering || 'serial', includeAll: Settings.get('includeAll', true) };
   let result = null;
 
   view.innerHTML = `
@@ -1206,7 +1206,7 @@ const Cam = (() => {
 /* =========================================================
  * 시작
  * ========================================================= */
-const APP_VERSION = 'v7 (3단계+삽도)';
+const APP_VERSION = 'v8 (3단계+삽도)';
 
 (async function init() {
   await DB.open();

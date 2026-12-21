@@ -104,7 +104,7 @@ lib/                    Leaflet 1.9.4, proj4 2.12.1, JSZip 3.10.1, SheetJS 0.20.
 ```
 
 빌드 과정이 없습니다. 파일을 고치고 GitHub에 올리면 바로 반영됩니다.
-고친 뒤에는 `sw.js`의 `CACHE = 'field-survey-v7'` 숫자를 올려야 휴대폰이 새 파일을 받습니다.
+고친 뒤에는 `sw.js`의 `CACHE = 'field-survey-v8'` 숫자를 올려야 휴대폰이 새 파일을 받습니다.
 
 ## 개발 단계
 
