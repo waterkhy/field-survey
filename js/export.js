@@ -7,11 +7,17 @@
  *   ├─ 3장_방재시설/01_우수집수정.jpg …
  *   ├─ 3장_탐문조사/탐문_01.jpg …
  *   ├─ 현장조사_정리.xlsx               (현장사진목록, 방재시설목록, 방재시설집계(3-27), 탐문조사(3-20), 좌표)
- *   ├─ GIS/지점.csv, 사진방향.csv, 방재시설.csv  (UTF-8, BOM 포함)
- *   └─ 백업_원본.json                  (앱으로 다시 불러오기용, 2단계에서 불러오기 구현)
+ *   ├─ GIS/
+ *   │   ├─ 지점.csv, 사진방향.csv, 방재시설.csv, 탐문.csv   (CP949: ArcMap 10.1에서 한글이 안 깨짐)
+ *   │   ├─ 좌표계_EPSG5187.prj   (ArcMap XY Data 좌표계 Import용)
+ *   │   ├─ ArcMap_사용법.txt, 좌표계.txt
+ *   │   ├─ UTF-8/  같은 CSV의 UTF-8(BOM) 판
+ *   │   └─ QGIS/   현장조사.qgs(더블클릭하면 심볼·라벨·화살표 회전까지 설정된 채 열림) + 레이어별 GeoJSON(WGS84)
+ *   └─ 백업_원본.json                  (앱으로 다시 불러오기용)
  *
  *  사진은 설정의 '사진 크기'(기본 긴 변 1920px)보다 크면 줄여서 넣는다.
- *  ※ 1단계 범위: CSV는 UTF-8. CP949(ArcMap 10.1용)·GeoJSON·사용법 파일은 3단계.
+ *  QGIS 프로젝트 틀: config/qgis_template.qgs ({{SRS}} {{TITLE}} {{XMIN}}… 자리를 채움).
+ *  틀을 고치려면 tools/make_qgis_template.py 참고.
  * ========================================================= */
 const Exporter = (() => {
 
@@ -34,7 +40,26 @@ const Exporter = (() => {
       return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
     }).join(',');
   }
-  function csv(rows) { return '﻿' + rows.map(csvRow).join('\r\n') + '\r\n'; }
+  function csvText(rows) { return rows.map(csvRow).join('\r\n') + '\r\n'; }
+  function csv(rows) { return '\ufeff' + csvText(rows); }                 // UTF-8 (BOM: 엑셀이 한글을 알아봄)
+  function xmlEsc(t) { return String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+
+  /* ArcMap용 .prj (Esri WKT). ArcMap 목록의 이름과 같게 Esri 표기를 쓴다 */
+  const ESRI_WKT = {
+    'EPSG:5187': 'PROJCS["Korea_2000_Korea_East_Belt_2010",GEOGCS["GCS_Korea_2000",DATUM["D_Korea_2000",SPHEROID["GRS_1980",6378137.0,298.257222101]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],PARAMETER["False_Easting",200000.0],PARAMETER["False_Northing",600000.0],PARAMETER["Central_Meridian",129.0],PARAMETER["Scale_Factor",1.0],PARAMETER["Latitude_Of_Origin",38.0],UNIT["Meter",1.0]]',
+    'EPSG:5186': 'PROJCS["Korea_2000_Korea_Central_Belt_2010",GEOGCS["GCS_Korea_2000",DATUM["D_Korea_2000",SPHEROID["GRS_1980",6378137.0,298.257222101]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],PARAMETER["False_Easting",200000.0],PARAMETER["False_Northing",600000.0],PARAMETER["Central_Meridian",127.0],PARAMETER["Scale_Factor",1.0],PARAMETER["Latitude_Of_Origin",38.0],UNIT["Meter",1.0]]',
+    'EPSG:5185': 'PROJCS["Korea_2000_Korea_West_Belt_2010",GEOGCS["GCS_Korea_2000",DATUM["D_Korea_2000",SPHEROID["GRS_1980",6378137.0,298.257222101]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],PARAMETER["False_Easting",200000.0],PARAMETER["False_Northing",600000.0],PARAMETER["Central_Meridian",125.0],PARAMETER["Scale_Factor",1.0],PARAMETER["Latitude_Of_Origin",38.0],UNIT["Meter",1.0]]',
+    'EPSG:5174': 'PROJCS["Korean_1985_Modified_Korea_Central_Belt",GEOGCS["GCS_Korean_Datum_1985",DATUM["D_Korean_Datum_1985",SPHEROID["Bessel_1841",6377397.155,299.1528128]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],PARAMETER["False_Easting",200000.0],PARAMETER["False_Northing",500000.0],PARAMETER["Central_Meridian",127.0028902777778],PARAMETER["Scale_Factor",1.0],PARAMETER["Latitude_Of_Origin",38.0],UNIT["Meter",1.0]]',
+  };
+  const ESRI_NAME = { 'EPSG:5187': 'Korea 2000 Korea East Belt 2010', 'EPSG:5186': 'Korea 2000 Korea Central Belt 2010',
+    'EPSG:5185': 'Korea 2000 Korea West Belt 2010', 'EPSG:5174': 'Korean 1985 Modified Korea Central Belt' };
+
+  // GeoJSON 점 하나 (경위도 없으면 null → 빼고 넣음)
+  function gjPoint(lat, lng, props) {
+    if (lat == null) return null;
+    return { type: 'Feature', geometry: { type: 'Point', coordinates: [r7(lng), r7(lat)] }, properties: props };
+  }
+  function gj(name, feats) { return JSON.stringify({ type: 'FeatureCollection', name, features: feats.filter(Boolean) }); }
 
   const r2 = v => (v == null || isNaN(v)) ? '' : Math.round(v * 100) / 100;     // 좌표(m) 소수 2자리
   const r7 = v => (v == null || isNaN(v)) ? '' : Math.round(v * 1e7) / 1e7;     // 경위도 소수 7자리
@@ -115,9 +140,7 @@ const Exporter = (() => {
         fcRows.push([f.no, t.code, facName(f), r2(c.x), r2(c.y), r7(p.lng), r7(p.lat), k.cond, k.work, k.mgmt, f.area || '', facSpec(f)]);
       }
     }
-    zip.file('GIS/지점.csv', csv(ptRows));
-    zip.file('GIS/사진방향.csv', csv(phRows));
-    zip.file('GIS/방재시설.csv', csv(fcRows));
+
     // 탐문 (성명은 가린 이름만)
     const ivPathOf = new Map(files.iv.map(f => [f.iv.id, f.path]));
     const ivRows = [['NO', 'X', 'Y', 'LON', 'LAT', 'ACC', 'NAME', 'SEX', 'AGE', 'YEARS', 'PLACE', 'DMG', 'FILE']];
@@ -126,16 +149,54 @@ const Exporter = (() => {
       ivRows.push([iv.no, r2(c.x), r2(c.y), r7(iv.lng), r7(iv.lat), r0(iv.acc), maskName(iv.surname), iv.gender || '',
         iv.age || '', iv.years || '', iv.place || '', iv.noDamage ? 0 : 1, ivPathOf.get(iv.id) || '']);
     }
-    zip.file('GIS/탐문.csv', csv(ivRows));
-    zip.file('GIS/좌표계.txt',
+    // CSV: GIS/ 바로 아래는 CP949(ArcMap 10.1용), GIS/UTF-8/ 은 같은 내용의 UTF-8판
+    let unknown = 0;
+    for (const [name, rows] of [['지점', ptRows], ['사진방향', phRows], ['방재시설', fcRows], ['탐문', ivRows]]) {
+      const bytes = CP949.encode(csvText(rows));
+      unknown += bytes.unknown;
+      zip.file(`GIS/${name}.csv`, bytes);
+      zip.file(`GIS/UTF-8/${name}.csv`, csv(rows));
+    }
+    const epsgNo = epsg.replace('EPSG:', '');
+    if (ESRI_WKT[epsg]) zip.file(`GIS/좌표계_EPSG${epsgNo}.prj`, ESRI_WKT[epsg]);
+    zip.file('GIS/좌표계.txt', '\ufeff' +
       `출력 좌표계: ${Geo.CRS[epsg] ? Geo.CRS[epsg].label : epsg}\r\n` +
+      `ArcMap 이름: ${ESRI_NAME[epsg] || '-'}  (좌표계_EPSG${epsgNo}.prj)\r\n` +
       `X = 동향(Easting), Y = 북향(Northing), 단위 m\r\n` +
       `LON/LAT = WGS84 경위도\r\n` +
       `AZI = 촬영 방위각(진북 기준 시계방향, 자편각 ${decl}° 적용)\r\n` +
+      `ADJ = 지도에서 위치를 보정한 지점 (1 보정, 0 GPS 그대로)\r\n` +
       `COND/WORK/MGMT = 방재시설 상태/작동/운영 및 관리\r\n` +
       `DMG = 탐문 피해 여부 (1 있음, 0 없음), NAME = 가린 이름\r\n` +
       `SRC = 방위각 출처 (auto: 앱 카메라 자동, record: 방향기록 후 기본카메라, manual: 수동 수정)\r\n` +
-      `CSV 인코딩: UTF-8(BOM). ArcMap 10.1용 CP949 버전은 3단계에서 추가 예정.\r\n`);
+      `CSV 인코딩: GIS 폴더 = CP949(ArcMap 10.1·한국어 윈도우), UTF-8 폴더 = UTF-8(BOM)\r\n` +
+      (unknown ? `※ CP949에 없는 글자 ${unknown}개는 '?'로 바뀌었습니다. 원래 글자는 UTF-8 폴더 파일에 있습니다.\r\n` : ''));
+    zip.file('GIS/ArcMap_사용법.txt', '\ufeff' + guideText(epsg, epsgNo));
+
+    // ---- QGIS: 레이어별 GeoJSON(WGS84) + 심볼까지 맞춘 프로젝트 파일 ----
+    onProgress('QGIS 파일 만드는 중');
+    const gPts = [], gPh = [], gFc = [], gIv = [];
+    for (const p of points) {
+      const c = xy(p.lat, p.lng);
+      gPts.push(gjPoint(p.lat, p.lng, { NO: p.no, X: r2(c.x), Y: r2(c.y), ACC: r0(p.acc), TIME: timeStr(p.time), ADJ: p.adjusted ? 1 : 0, MEMO: p.memo || '' }));
+      const repId = (p.rep || p.photos[0] || {}).id;
+      // 방위각 없는 사진은 화살표가 북쪽을 가리켜 오해를 사므로 지도용 GeoJSON에서는 뺀다 (CSV에는 있음)
+      p.photos.filter(ph => ph.azi != null).forEach(ph => gPh.push(gjPoint(p.lat, p.lng, { NO: p.no, SUB: ph.sub, LABEL: ph.label,
+        X: r2(c.x), Y: r2(c.y), AZI: r0(ph.azi), DIR: dirName(ph.azi), REP: ph.id === repId ? 1 : 0, SRC: ph.aziSrc || '', FILE: allPathOf.get(ph.id) || '' })));
+      p.facs.forEach(f => { const k = facConds(f); gFc.push(gjPoint(p.lat, p.lng, { NO: String(f.no), TYPE: facType(f.type).code, TYPE_KR: facName(f),
+        X: r2(c.x), Y: r2(c.y), COND: k.cond, WORK: k.work, MGMT: k.mgmt, AREA: f.area || '', SPEC: facSpec(f) })); });
+    }
+    for (const iv of interviews) {
+      const c = xy(iv.lat, iv.lng);
+      gIv.push(gjPoint(iv.lat, iv.lng, { NO: iv.no, LABEL: '탐' + iv.no, X: r2(c.x), Y: r2(c.y), ACC: r0(iv.acc), NAME: maskName(iv.surname),
+        SEX: iv.gender || '', AGE: iv.age || '', YEARS: iv.years || '', PLACE: iv.place || '', DMG: iv.noDamage ? 0 : 1, FILE: ivPathOf.get(iv.id) || '' }));
+    }
+    zip.file('GIS/QGIS/지점.geojson', gj('지점', gPts));
+    zip.file('GIS/QGIS/사진방향.geojson', gj('사진방향', gPh));
+    zip.file('GIS/QGIS/방재시설.geojson', gj('방재시설', gFc));
+    zip.file('GIS/QGIS/탐문.geojson', gj('탐문', gIv));
+    zip.file('GIS/QGIS/구역경계.geojson', gj('구역경계', Boundary.toFeatures(project.boundary)));
+    zip.file('GIS/QGIS/현장조사.qgs', await qgisProject(project, epsg, [...points, ...interviews]));
 
     // ---- 엑셀 ----
     onProgress('엑셀 만드는 중');
@@ -263,6 +324,85 @@ const Exporter = (() => {
       meta => onProgress(`ZIP 압축 중 ${Math.round(meta.percent)}%`));
     const name = `${safe(project.name)}_현장조사_${ymd(new Date())}.zip`;
     return { blob, name, files };
+  }
+
+  /* QGIS 프로젝트: 틀의 좌표계·제목·처음 화면 범위를 이 과업에 맞게 채운다 */
+  async function qgisProject(project, epsg, items) {
+    const tpl = await (await fetch('config/qgis_template.qgs')).text();
+    // 처음 화면 범위: 지점·탐문·경계를 모두 담고 20% 여유, 최소 300m
+    const ll = items.filter(o => o.lat != null).map(o => [o.lat, o.lng]);
+    if (project.boundary) project.boundary.parts.forEach(pt => ll.push(...pt.pts));
+    if (!ll.length) ll.push([36.0, 128.6]);
+    const xs = [], ys = [];
+    ll.forEach(([lat, lng]) => { const c = Geo.toXY(lat, lng, epsg); xs.push(c.x); ys.push(c.y); });
+    const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+    const half = Math.max(150, (Math.max(...xs) - Math.min(...xs)) * 0.6, (Math.max(...ys) - Math.min(...ys)) * 0.6);
+    const def = (Geo.CRS[epsg] || Geo.CRS['EPSG:5187']).def;
+    return tpl
+      .split('{{SRS}}').join(`<spatialrefsys><proj4>${def}</proj4><authid>${epsg}</authid></spatialrefsys>`)
+      .split('{{TITLE}}').join(xmlEsc(project.name))
+      .split('{{XMIN}}').join((cx - half).toFixed(2)).split('{{XMAX}}').join((cx + half).toFixed(2))
+      .split('{{YMIN}}').join((cy - half).toFixed(2)).split('{{YMAX}}').join((cy + half).toFixed(2));
+  }
+
+  /* GIS/ArcMap_사용법.txt (기획서 5.3) */
+  function guideText(epsg, no) {
+    const crsName = ESRI_NAME[epsg] || epsg;
+    return [
+      '현장조사 결과를 GIS에 올리는 방법',
+      '==================================',
+      '',
+      '■ 파일',
+      '  GIS 폴더의 지점.csv·사진방향.csv·방재시설.csv·탐문.csv = ArcMap 10.1용(CP949, 한글 안 깨짐)',
+      '  UTF-8 폴더 = 같은 내용의 UTF-8판 (QGIS·엑셀·다른 프로그램용)',
+      `  좌표계: ${epsg} (ArcMap 이름 "${crsName}"), X = 동향, Y = 북향(m)`,
+      '  ※ ZIP을 먼저 압축 해제한 뒤 쓰세요. ZIP 안에서 바로 열면 ArcMap·QGIS가 파일을 못 찾습니다.',
+      '',
+      '■ ArcMap 10.1',
+      '1. 지점 올리기',
+      '   ① File → Add Data → Add XY Data',
+      '   ② Choose a table: 압축 푼 GIS 폴더의 지점.csv',
+      '   ③ X Field: X,  Y Field: Y',
+      `   ④ Edit… → Import… → 같은 폴더의 좌표계_EPSG${no}.prj 선택`,
+      `      (목록에서 고르려면 Projected Coordinate Systems → National Grids → Asia → ${crsName})`,
+      '   ⑤ OK. "Object-ID 필드가 없다"는 안내가 나오면 OK.',
+      '   ⑥ 레이어 우클릭 → Data → Export Data → shapefile로 저장해 두면 편집·재사용이 쉽습니다.',
+      '      ※ 좌표 대신 경위도로 올리려면 X Field: LON, Y Field: LAT, 좌표계: Geographic → World → WGS 1984',
+      '',
+      '2. 지점 심볼과 번호',
+      '   - Symbology: 주황 원(Circle), 크기 14~16',
+      '   - Labels: Label Field = NO, Placement Properties → "Place label on top of the point"(가운데), 흰 글자',
+      '',
+      '3. 사진방향 화살표',
+      '   - 사진방향.csv를 1번처럼 올립니다(한 지점에 사진이 여러 장이면 같은 자리에 여러 줄).',
+      '   - Symbology → Categories → Value Field: REP → 1 = 대표사진(빨강 화살표), 0 = 나머지(파랑 화살표)',
+      '     화살표는 위(북쪽)를 가리키는 모양을 고르세요. 예: ESRI Arrowheads 글꼴의 위쪽 화살표',
+      '   - Symbology → Advanced → Rotation:',
+      '       Rotate points by angle in field = AZI',
+      '       Rotation Style = Geographic   ★ 반드시 Geographic(진북 기준 시계방향).',
+      '                                     기본값 Arithmetic은 반시계방향이라 화살표가 엉뚱하게 돌아갑니다.',
+      '   - 화살표가 번호 원과 겹치면 심볼 편집에서 Y Offset을 원 반지름만큼(예: 10pt) 주어 원 바깥으로 빼세요.',
+      '   - AZI가 빈 줄은 방위각을 기록하지 못한 사진입니다(화살표 없음).',
+      '',
+      '4. 방재시설·탐문',
+      '   - 같은 방법으로 올립니다. 방재시설 라벨 식(Expression): [NO] & " " & [TYPE_KR]',
+      '   - 탐문 NAME은 가린 이름(김○○)입니다.',
+      '',
+      '5. 심볼 다시 쓰기',
+      '   - 한 번 맞춘 레이어는 우클릭 → Save As Layer File(.lyr)로 저장합니다.',
+      '   - 다음 과업: .lyr를 Add Data로 올리고 Properties → Source → Set Data Source에서 새 파일로 바꿉니다.',
+      '',
+      '6. 사업지구 경계',
+      '   - ArcMap 10.1은 GeoJSON을 바로 못 읽습니다. 원래 CAD 구역계(DWG/DXF)를 올리세요.',
+      '',
+      '■ QGIS (3.x 이상)',
+      '   - 압축 푼 GIS/QGIS 폴더의 현장조사.qgs를 더블클릭하면',
+      '     지점(주황 원·번호), 사진방향 화살표(AZI 회전, 대표=빨강), 방재시설, 탐문, 사업지구 경계(빨간 점선),',
+      '     배경지도(OpenStreetMap, 인터넷 필요)가 설정된 채로 열립니다.',
+      `   - 프로젝트 좌표계는 ${epsg}, GeoJSON 파일은 WGS84 경위도입니다(QGIS가 자동 변환).`,
+      '   - QGIS 폴더의 파일들은 같은 폴더에 함께 두어야 합니다(프로젝트가 상대 경로로 찾음).',
+      '',
+    ].join('\r\n');
   }
 
   function addSheet(wb, name, rows, widths) {

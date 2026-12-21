@@ -5,14 +5,14 @@
  *  ★ 앱 파일을 고쳐서 배포할 때는 아래 CACHE 버전 숫자를 반드시 올린다.
  *    (그래야 휴대폰이 새 파일을 받는다)
  * ========================================================= */
-const CACHE = 'field-survey-v4';
+const CACHE = 'field-survey-v5';
 const ASSETS = [
   './',
   'index.html',
   'manifest.webmanifest',
   'css/app.css',
-  'js/db.js', 'js/geo.js', 'js/compass.js', 'js/camera.js', 'js/model.js', 'js/export.js', 'js/import.js', 'js/interview.js', 'js/app.js',
-  'config/facilities.json',
+  'js/db.js', 'js/geo.js', 'js/compass.js', 'js/camera.js', 'js/model.js', 'js/cp949.js', 'js/boundary.js', 'js/export.js', 'js/import.js', 'js/interview.js', 'js/app.js',
+  'config/facilities.json', 'config/qgis_template.qgs',
   'lib/leaflet/leaflet.js', 'lib/leaflet/leaflet.css',
   'lib/leaflet/images/layers.png', 'lib/leaflet/images/layers-2x.png',
   'lib/leaflet/images/marker-icon.png', 'lib/leaflet/images/marker-icon-2x.png', 'lib/leaflet/images/marker-shadow.png',

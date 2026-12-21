@@ -168,3 +168,15 @@ textarea { min-height: 80px; }
 details summary { cursor: pointer; }
 .list-item .mvs { display: flex; flex-direction: column; gap: 4px; }
 .list-item .mvs .mv { height: 38px; }
+
+/* ---------- 3단계: 위치 고치기, 방향 지도, 경계 ---------- */
+.mapfab.on { background: var(--orange); color: #000; border-color: #b35f00; }
+.mapbanner { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 1000;
+  background: var(--orange); color: #000; font-weight: 800; font-size: 16px; text-align: center;
+  padding: 8px 14px; border-radius: 10px; border: 2px solid #b35f00; width: max-content; max-width: 86%; }
+.mapbanner small { color: #000; font-weight: 600; }
+.pt-marker.adj { border: 3px dashed var(--navy); }   /* 지도에서 위치를 보정한 지점 */
+.azimap { height: 280px; border: 3px solid var(--navy); border-radius: 12px; }
+.azi-handle { width: 40px; height: 40px; border-radius: 50%; background: rgba(208,0,0,.85);
+  border: 4px solid #fff; box-shadow: 0 0 0 2px #d00000; touch-action: none; }
+.linkbtn { background: none; border: 0; padding: 4px 0; color: #1565c0; font-size: 15px; font-weight: 700; text-decoration: underline; }

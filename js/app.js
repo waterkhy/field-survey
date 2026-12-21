@@ -198,6 +198,8 @@ async function renderMap(pid) {
     <div class="mapwrap">
       <div id="map"></div>
       <button class="mapfab" id="btnMe" style="bottom:100px" title="내 위치">◎</button>
+      <button class="mapfab" id="btnEdit" style="bottom:168px" title="지점 위치 고치기">✥</button>
+      <div class="mapbanner hidden" id="editBanner">지점·탐문 표시를 손가락으로 끌어 옮기세요<br><small>다 고쳤으면 ✥를 다시 누르세요</small></div>
       <nav class="bottombar">
         <button class="btn add" id="btnAdd">＋지점</button>
         <a class="btn" href="#/p/${pid}/iv">탐문</a>
@@ -212,25 +214,63 @@ async function renderMap(pid) {
   addBaseLayers(map);
 
   // 지점 번호 원 + 촬영방향 화살표
+  // 사업지구 경계 (빨간 점선)
+  const bnd = Boundary.draw(map, project.boundary);
+
   const group = L.featureGroup().addTo(map);
+  const movable = [];   // 위치 고치기 모드에서 끌 수 있는 표시들
+  let editing = false;
   for (const p of points) {
     if (p.lat == null) continue;
     const repId = (p.rep || p.photos[0] || {}).id;
+    let arrows = null;
     if (p.photos.length) {
-      L.marker([p.lat, p.lng], { icon: arrowsIcon(p.photos.map(ph => ({ azi: ph.azi, rep: ph.id === repId }))), interactive: false }).addTo(group);
+      arrows = L.marker([p.lat, p.lng], { icon: arrowsIcon(p.photos.map(ph => ({ azi: ph.azi, rep: ph.id === repId }))), interactive: false }).addTo(group);
     }
-    L.marker([p.lat, p.lng], {
-      icon: L.divIcon({ className: '', html: `<div class="pt-marker">${p.no}</div>`, iconSize: [34, 34], iconAnchor: [17, 17] }),
-    }).on('click', () => { location.hash = '#/pt/' + p.id; }).addTo(group);
+    const m = L.marker([p.lat, p.lng], {
+      icon: L.divIcon({ className: '', html: `<div class="pt-marker${p.adjusted ? ' adj' : ''}">${p.no}</div>`, iconSize: [34, 34], iconAnchor: [17, 17] }),
+    }).on('click', () => { if (!editing) location.hash = '#/pt/' + p.id; }).addTo(group);
+    movable.push({ m, arrows, store: 'points', rec: p, label: `지점 ${p.no}` });
   }
 
   // 탐문 위치 (파란 네모 '탐1')
   for (const iv of interviews) {
     if (iv.lat == null) continue;
-    L.marker([iv.lat, iv.lng], {
+    const m = L.marker([iv.lat, iv.lng], {
       icon: L.divIcon({ className: '', html: `<div class="iv-marker">탐${iv.no}</div>`, iconSize: [44, 28], iconAnchor: [22, 14] }),
-    }).on('click', () => { location.hash = '#/iv/' + iv.id; }).addTo(group);
+    }).on('click', () => { if (!editing) location.hash = '#/iv/' + iv.id; }).addTo(group);
+    movable.push({ m, arrows: null, store: 'interviews', rec: iv, label: `탐문 ${iv.no}` });
   }
+
+  /* 위치 고치기 모드 (기획서 4.1: 지도에서 끌어서 보정, 보정 표시를 남김)
+   *  - ✥를 누르면 지점·탐문 표시를 끌 수 있다. 놓으면 몇 m 옮기는지 묻고 저장한다.
+   *  - 처음 GPS 위치는 latOrig/lngOrig에 남겨 두어 지점 화면에서 되돌릴 수 있다. */
+  for (const it of movable) {
+    it.m.on('drag', e => { if (it.arrows) it.arrows.setLatLng(e.target.getLatLng()); });
+    it.m.on('dragend', async e => {
+      const to = e.target.getLatLng(), from = L.latLng(it.rec.lat, it.rec.lng);
+      const d = map.distance(from, to);
+      if (d < 0.5 || !confirm(`${it.label} 위치를 ${d < 10 ? d.toFixed(1) : Math.round(d)}m 옮길까요?`)) {
+        e.target.setLatLng(from); if (it.arrows) it.arrows.setLatLng(from); return;
+      }
+      await DB.update(it.store, it.rec.id, cur => {
+        if (cur.latOrig == null) { cur.latOrig = cur.lat; cur.lngOrig = cur.lng; }
+        cur.lat = to.lat; cur.lng = to.lng; cur.adjusted = true;
+      });
+      it.rec.lat = to.lat; it.rec.lng = to.lng;
+      const el = e.target.getElement() && e.target.getElement().querySelector('.pt-marker');
+      if (el) el.classList.add('adj');
+      await touchProject(pid);
+      toast(`${it.label} 위치 보정됨`);
+    });
+  }
+  $('#btnEdit').onclick = () => {
+    editing = !editing;
+    movable.forEach(it => editing ? it.m.dragging.enable() : it.m.dragging.disable());
+    $('#btnEdit').classList.toggle('on', editing);
+    $('#editBanner').classList.toggle('hidden', !editing);
+    if (editing && !movable.length) toast('옮길 지점이 없습니다');
+  };
 
   // 내 위치와 바라보는 방향
   const me = L.marker([0, 0], { icon: meIcon(null), interactive: false, zIndexOffset: 1000 });
@@ -238,9 +278,10 @@ async function renderMap(pid) {
   let centered = false;
   const view0 = Settings.get('mapView', null);
   if (group.getLayers().length) map.fitBounds(group.getBounds().pad(0.3), { maxZoom: 18 });
+  else if (bnd) map.fitBounds(bnd.getBounds().pad(0.1), { maxZoom: 18 });
   else if (view0) map.setView(view0.c, view0.z);
   else map.setView([36.0, 128.6], 9);   // 경북 일대
-  if (group.getLayers().length || view0) centered = true;
+  if (group.getLayers().length || bnd || view0) centered = true;
 
   function updateGps() {
     const f = Geo.fix, chip = $('#gpsChip');
@@ -489,7 +530,8 @@ async function renderPoint(ptId, tab) {
       </div>
       <label class="f">지점 메모</label>
       <textarea id="memo" placeholder="예: 도로 횡단 배수관 유입부">${esc(p.memo || '')}</textarea>
-      <div class="muted">위치: ${p.lat != null ? p.lat.toFixed(6) + ', ' + p.lng.toFixed(6) : '-'} · ${fmtTime(p.time)} ${p.adjusted ? '· 위치 보정됨' : ''}</div>
+      <div class="muted">위치: ${p.lat != null ? p.lat.toFixed(6) + ', ' + p.lng.toFixed(6) : '-'} · ${fmtTime(p.time)} ${p.adjusted ? '· <b>위치 보정됨</b>' : ''}
+        ${p.latOrig != null ? ` <button class="linkbtn" id="bRestore">GPS 원래 위치로 되돌리기 (${Math.round(L.latLng(p.lat, p.lng).distanceTo([p.latOrig, p.lngOrig]))}m)</button>` : ''}</div>
       <button class="btn danger block" id="bDel">지점 삭제</button>
       <div class="footer-space"></div>`;
 
@@ -502,6 +544,13 @@ async function renderPoint(ptId, tab) {
     $('#memo').addEventListener('input', debounce(async e => {
       await DB.update('points', ptId, cur => { cur.memo = e.target.value; });
     }));
+    if ($('#bRestore')) $('#bRestore').onclick = async () => {
+      if (!confirm('지도에서 옮기기 전의 GPS 위치로 되돌릴까요?')) return;
+      await DB.update('points', ptId, cur => {
+        cur.lat = cur.latOrig; cur.lng = cur.lngOrig; cur.adjusted = false; delete cur.latOrig; delete cur.lngOrig;
+      });
+      toast('원래 위치로 되돌렸습니다'); route();
+    };
     $('#bDel').onclick = async () => {
       if (!confirm(`지점 ${p.no}과 사진 ${p.photos.length}장, 시설 ${p.facs.length}개를 삭제할까요?\n뒤 번호는 하나씩 당겨집니다.`)) return;
       await DB.deletePoint(ptId); await touchProject(project.id);
@@ -595,6 +644,43 @@ function recordThenNativeCamera(project, point) {
 /* =========================================================
  * 6. 사진 상세 (방위각 수동 보정, 대표, 회전, 삭제)
  * ========================================================= */
+/* 사진 방위각을 지도에서 고치기 (기획서 4.2: 작은 지도에서 화살표를 돌려 수동 보정)
+ *  지점을 가운데 두고, 화살표 끝의 빨간 동그라미를 끌면 그 방향이 방위각이 된다.
+ *  웹지도(메르카토르)는 위쪽이 진북이고 각도가 보존되므로 화면 각도 = 진북 기준 방위각. */
+function makeAziMap(project, p, onDrag, onDone) {
+  const map = L.map('aziMap', { zoomControl: true, attributionControl: false, maxZoom: 19 });
+  onLeave(() => map.remove());
+  addBaseLayers(map);
+  Boundary.draw(map, project.boundary);
+  const c = L.latLng(p.lat, p.lng);
+  map.setView(c, 18);
+  L.marker(c, { interactive: false, icon: L.divIcon({ className: '', html: `<div class="pt-marker">${p.no}</div>`, iconSize: [34, 34], iconAnchor: [17, 17] }) }).addTo(map);
+  const line = L.polyline([c, c], { color: '#d00000', weight: 5, interactive: false }).addTo(map);
+  const handle = L.marker(c, { draggable: true, zIndexOffset: 1000,
+    icon: L.divIcon({ className: '', html: '<div class="azi-handle"></div>', iconSize: [40, 40], iconAnchor: [20, 20] }) }).addTo(map);
+  const R = 95;   // 지점에서 동그라미까지 화면 거리(px)
+  let cur = null;
+  function tip(azi) {
+    const o = map.latLngToContainerPoint(c), r = (azi || 0) * Math.PI / 180;
+    return map.containerPointToLatLng(L.point(o.x + R * Math.sin(r), o.y - R * Math.cos(r)));
+  }
+  function place(azi) {
+    cur = azi;
+    const t = tip(azi);
+    handle.setLatLng(t);
+    line.setLatLngs(azi == null ? [c, c] : [c, t]);
+  }
+  handle.on('drag', () => {
+    const o = map.latLngToContainerPoint(c), h = map.latLngToContainerPoint(handle.getLatLng());
+    const azi = Math.round((Math.atan2(h.x - o.x, o.y - h.y) * 180 / Math.PI + 360) % 360) % 360;
+    line.setLatLngs([c, handle.getLatLng()]);
+    cur = azi; onDrag(azi);
+  });
+  handle.on('dragend', () => { place(cur); onDone(); });
+  map.on('zoomend moveend', () => place(cur));
+  return { place };
+}
+
 async function renderPhoto(phId) {
   const ph = await DB.get('photos', phId);
   if (!ph) { history.back(); return; }
@@ -615,7 +701,9 @@ async function renderPhoto(phId) {
         <button class="btn" data-d="1">+1</button><button class="btn" data-d="10">+10</button>
       </div>
       <div style="text-align:center" id="aziView"></div>
-      <p class="muted">철구조물·차량 근처에서는 나침반이 틀어질 수 있습니다. 지도·지형을 보고 숫자를 고치세요. (지도에서 화살표 돌리기는 3단계)</p>
+      ${p.lat != null ? `<div id="aziMap" class="azimap"></div>
+      <p class="muted">철구조물·차량 근처에서는 나침반이 틀어질 수 있습니다. 지도에서 <b>빨간 동그라미를 끌어</b> 찍은 방향으로 돌리거나 숫자를 고치세요.${Settings.get('vworldKey', '') ? '' : ' 설정에 VWorld 인증키를 넣으면 항공사진으로 볼 수 있습니다.'}</p>`
+      : '<p class="muted">철구조물·차량 근처에서는 나침반이 틀어질 수 있습니다. 지도·지형을 보고 숫자를 고치세요.</p>'}
       <label class="f">설명(선택)</label>
       <input type="text" id="desc" value="${esc(ph.desc || '')}" placeholder="예: 상류 방향 전경">
       <div class="row">
@@ -626,9 +714,11 @@ async function renderPhoto(phId) {
     </div>`;
 
   const aziEl = $('#azi');
-  const showAzi = () => {
+  let aziMap = null;   // 작은 지도 (아래에서 만듦)
+  const showAzi = fromMap => {
     const v = aziEl.value === '' ? null : Number(aziEl.value);
     $('#aziView').innerHTML = v == null ? '' : arrowSvg(v, '#d00000', 80) + `<div style="font-size:24px;font-weight:900">${Math.round(v)}° ${dirNameKr(v)}</div>`;
+    if (aziMap && fromMap !== true) aziMap.place(v);   // 지도에서 끄는 중이면 동그라미를 건드리지 않음
   };
   const save = debounce(async () => {
     const v = aziEl.value === '' ? null : ((Number(aziEl.value) % 360) + 360) % 360;
@@ -642,6 +732,7 @@ async function renderPhoto(phId) {
       cur.desc = desc;
     });
   });
+  if (p.lat != null) aziMap = makeAziMap(bundle.project, p, v => { aziEl.value = v; showAzi(true); }, () => save());
   showAzi();
   aziEl.addEventListener('input', () => { showAzi(); save(); });
   $('#desc').addEventListener('input', save);
@@ -688,13 +779,17 @@ async function createFacility(point, code) {
   const t = facType(code);
   const last = lastSpecs(code);
   const existing = await DB.by('facilities', 'pointId', point.id);
+  // 사업지구 경계를 불러왔으면 지점이 경계 안인지로 위치구분을 정한다. 없으면 직전 값
+  const project = await DB.get('projects', point.projectId);
+  const inside = Boundary.contains(project && project.boundary, point.lat, point.lng);
+  const area = inside == null ? Settings.get('lastArea', FAC_CONFIG.areas[0]) : FAC_CONFIG.areas[inside ? 0 : 1];
   const f = {
     id: DB.newId(), projectId: point.projectId, pointId: point.id,
     order: existing.reduce((m, x) => Math.max(m, x.order), 0) + 1,
     type: code,
     specs: last ? { ...last.specs } : {},
     material: last ? (last.material || '') : '',
-    cond: '', problems: [], area: Settings.get('lastArea', '사업지구 내'),
+    cond: '', problems: [], area, areaAuto: inside != null,
     law: t.law, photo: null, thumb: null, note: '',
   };
   await DB.put('facilities', f);
@@ -752,7 +847,7 @@ async function renderFacility(fid) {
       ${t.materials ? `<label class="f">재질</label><div class="seg" id="mat">${t.materials.map(m => `<button type="button" data-v="${m}" class="${f.material === m ? 'on' : ''}">${m}</button>`).join('')}</div>`
         : `<label class="f">재질 <small>(선택)</small></label><input type="text" id="matText" value="${esc(f.material || '')}">`}
 
-      <label class="f">위치구분</label>
+      <label class="f">위치구분 ${f.areaAuto ? '<small>(사업지구 경계로 자동 선택)</small>' : ''}</label>
       <div class="seg" id="area">${C.areas.map(a => `<button type="button" data-v="${a}" class="${f.area === a ? 'on' : ''}">${a}</button>`).join('')}</div>
 
       <label class="f">관련법령 <small>(표 3-27 구분)</small></label>
@@ -795,7 +890,7 @@ async function renderFacility(fid) {
   seg($('#cond'), v => save({ cond: v }));
   seg($('#condWork'), v => save({ condWork: v }), true);
   seg($('#condMgmt'), v => save({ condMgmt: v }), true);
-  seg($('#area'), v => { Settings.set('lastArea', v); save({ area: v }); });
+  seg($('#area'), v => { Settings.set('lastArea', v); save({ area: v, areaAuto: false }); });
   if ($('#mat')) seg($('#mat'), v => save({ material: v }), true);
   if ($('#matText')) $('#matText').addEventListener('input', debounce(e => save({ material: e.target.value })));
   view.querySelectorAll('.seg[data-spec]').forEach(el => seg(el, v => save({ spec: { [el.dataset.spec]: v } }), true));
@@ -844,6 +939,10 @@ async function renderSettings(pid) {
       <label class="f">자편각(°) <small>서편은 음수. 새로 찍는 사진부터 적용</small></label>
       <input type="number" id="decl" step="0.1" value="${project.declination ?? 0}">
 
+      <label class="f">사업지구 경계 <small>(선택, 지도에 빨간 점선)</small></label>
+      <div class="card" id="bndBox"></div>
+      <input type="file" id="bndFile" class="hidden">
+
       <h3 style="margin-top:22px">이 휴대폰 설정</h3>
       <label class="f">사진 크기</label>
       <div class="seg" id="pmax">
@@ -879,6 +978,38 @@ async function renderSettings(pid) {
     view.querySelectorAll('#cam button').forEach(x => x.classList.remove('on')); b.classList.add('on');
     Settings.set('camMode', b.dataset.v);
   });
+  // 사업지구 경계 불러오기 / 지우기
+  function showBnd(b) {
+    $('#bndBox').innerHTML = b
+      ? `<b>📐 ${esc(b.name)}</b><div class="muted">${esc(Boundary.summary(b))}</div>
+         <div class="row" style="margin-top:8px"><button class="btn" id="bBnd">바꾸기</button><button class="btn danger" id="bBndDel">지우기</button></div>`
+      : `<button class="btn block" id="bBnd">경계 파일 불러오기</button>
+         <div class="muted" style="margin-top:6px">KML·KMZ(구글어스), GeoJSON(QGIS), DXF(CAD 구역계)를 읽습니다.
+         DXF처럼 좌표계 정보가 없는 파일은 과업 좌표계로 보되, 찍어 둔 지점이 있으면 지점과 맞는 좌표계를 고릅니다.
+         경계를 넣으면 새 방재시설의 위치구분(사업지구 내/주변지구)이 자동으로 정해집니다.</div>`;
+    $('#bBnd').onclick = () => $('#bndFile').click();
+    if ($('#bBndDel')) $('#bBndDel').onclick = async () => {
+      if (!confirm('사업지구 경계를 지울까요?')) return;
+      await DB.update('projects', pid, cur => { delete cur.boundary; });
+      showBnd(null); toast('경계를 지웠습니다');
+    };
+  }
+  showBnd(project.boundary);
+  $('#bndFile').onchange = async e => {
+    const file = e.target.files[0]; e.target.value = '';
+    if (!file) return;
+    try {
+      const cur = await DB.get('projects', pid);
+      const pts = await DB.by('points', 'projectId', pid);
+      const b = await Boundary.read(file, cur, pts);
+      await DB.update('projects', pid, c => { c.boundary = b; });
+      showBnd(b);
+      toast(`경계를 불러왔습니다 (${b.crs})`, 3000);
+    } catch (err) {
+      console.error(err); alert('경계 파일을 읽지 못했습니다.\n' + (err.message || err));
+    }
+  };
+
   // 과업 삭제: 두 번 확인
   $('#bDel').onclick = async () => {
     if (!confirm(`"${project.name}" 과업을 삭제할까요?\n사진과 기록이 모두 지워집니다.`)) return;
@@ -950,7 +1081,9 @@ async function renderExport(pid) {
       `├ 3장_방재시설/  ${show(files.fac, 3) || '(없음)'}\n` +
       `├ 3장_탐문조사/  ${show(files.iv, 3) || '(사진 없음)'}\n` +
       `├ 현장조사_정리.xlsx  (현장사진목록, 방재시설목록, 방재시설집계, 탐문조사, 좌표)\n` +
-      `├ GIS/  지점.csv, 사진방향.csv, 방재시설.csv, 탐문.csv, 좌표계.txt\n` +
+      `├ GIS/  지점·사진방향·방재시설·탐문.csv (ArcMap용 CP949), .prj, ArcMap_사용법.txt\n` +
+      `│  ├ UTF-8/  같은 CSV의 UTF-8판\n` +
+      `│  └ QGIS/  현장조사.qgs (더블클릭하면 심볼까지 설정된 채 열림) + GeoJSON${project.boundary ? ' + 구역경계' : ''}\n` +
       `└ 백업_원본.json`;
   }
   preview();
@@ -1073,7 +1206,7 @@ const Cam = (() => {
 /* =========================================================
  * 시작
  * ========================================================= */
-const APP_VERSION = 'v4 (2단계)';
+const APP_VERSION = 'v5 (3단계)';
 
 (async function init() {
   await DB.open();
